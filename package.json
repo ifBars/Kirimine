@@ -1,0 +1,29 @@
+{
+  "name": "touge-mountain-pass",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "portable": "bun run build && bun tools/portable.ts",
+    "check:world": "bun tools/check-world.ts && bun art/roadside/check.ts && bun art/gallery/verify.ts && bun art/drainage/check.ts && bun art/portal/verify.ts && bun art/driver/check.ts && bun art/driver/rain-check.ts && bun art/wheels/check.ts && bun art/birds/check.ts && bun art/aero/check.ts && bun art/delivery/check.ts && bun art/susuki/check.ts && bun art/fabric/check.ts && bun art/popup/check.ts",
+    "check:garage": "node tools/check-garage.mjs",
+    "check:controls": "node tools/check-controls.mjs",
+    "check:lite": "node tools/check-lite.mjs",
+    "playtest": "node tools/playtest.mjs",
+    "capture": "node tools/drive-capture.mjs",
+    "test": "bun test",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/three": "^0.187.0",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

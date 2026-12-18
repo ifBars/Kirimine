@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.qa/
+.cache/
+*.local
+__pycache__/
+
+# Generated standalone build, local exports and production masters
+play/
+*.mp4
+!art/trailer/One-More-HD.mp4
+*.log
+.env
+.env.*

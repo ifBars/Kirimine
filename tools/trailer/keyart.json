@@ -1,0 +1,9 @@
+[
+  {
+    "type": "plate", "id": "keyart", "n": 1, "at": 0,
+    "sky": "shower", "night": false, "light": 1.13, "shake": 0,
+    "stop": 4, "shutter": 261, "samples": 63, "station": 1983.25,
+    "lead": 0.436, "eye": [-3.72, 0.525, -5.923],
+    "aim": [-0.31, 1.218, -0.18], "fov": 31, "roll": -3.9, "focus": 5.27
+  }
+]
