@@ -43,8 +43,9 @@ export function testPhone(game:Game){
   // Round 1 (throttled, 70%): TAA ~3 ms, bloom ~2.5 ms, grass ~3.7 ms, particles ~1.6 ms,
   // and only ~13 ms from halving pixels. This round asks whether draw calls dominate:
   // the player car is 81 calls and 214k triangles.
-  const steps:[string,Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean}][]=[['warm',{}],['warm',{}],['warm',{}],
-    ['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}]]
+  const steps:[string,Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean,fullSurfaces?:boolean}][]=[['warm',{}],['warm',{}],['warm',{}],
+    ['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],
+    ['compact world',{}],['full world',{fullSurfaces:true}],['compact world',{}],['full world',{fullSurfaces:true}]]
   let hideCar=false,fullCar=false
   // Round 2: hiding the car saved 57 -> 51 ms (calls cost no more than triangles).
   // Round 3 compares the compact-view car LOD against the full car.
@@ -52,11 +53,11 @@ export function testPhone(game:Game){
   if(lod){const use=lod.use.bind(lod);lod.use=c=>use(c&&!fullCar)}
   const ablateScale=fixed||.7
   const apply=(i:number)=>{
-    const {hideCar:hide,fullCar:full,...patch}=steps[i][1]
+    const {hideCar:hide,fullCar:full,fullSurfaces,...patch}=steps[i][1]
     hideCar=!!hide
     fullCar=!!full
     prefs.graphics={...mobile,scale:ablateScale,...patch}
-    pass.configure(prefs.quality,prefs.graphics)
+    pass.configure(prefs.quality,prefs.graphics,fullSurfaces)
     stage.car=createVehicle(310,-1.5,18)
   }
   const segments=params.has('quick')?1:ablate?steps.length:6

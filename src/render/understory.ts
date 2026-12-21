@@ -79,7 +79,7 @@ export class Understory {
   constructor(rig:LightRig,ground:Ground,t:Surfaces,atlas:Texture,clearance:Clearance){
     const boulders:{p:Vector3;matrix:Matrix4;kind:number;reach:number}[]=[]
     const branches=leavesMaterial(rig,atlas)
-    const rock=rig.world(stoneGL,{rock:t.rock,gravel:t.verge,crag:t.crag})
+    const rock=rig.surface(stoneGL,{rock:t.rock,gravel:t.verge,crag:t.crag})
     for(let i=0;i<5;i++){
       const m=new InstancedMesh(stone(i),rock,290)
       m.frustumCulled=false

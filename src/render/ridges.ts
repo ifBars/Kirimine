@@ -39,8 +39,8 @@ const farHills=/* glsl */ `
     float valleyMist=noise2(drainage*.0061);
     float grove=noise2(drainage*.0147+valleyMist*.86);
     float spruce=noise2(p*.081+grove);
-    float crowns=noise2(drainage*.31);
-    float brush=noise2(p*.652);
+    float crowns=surfaceNoise(drainage*.31);
+    float brush=surfaceNoise(p*.652);
     float needles=.25*brush+.54*crowns+.21*spruce;
     float maple=smoothstep(.577,.81,.67*grove+.33*spruce);
     vec3 forest=mix(vec3(.016,.034,.029),vec3(.087,.122,.058),spruce);
@@ -329,7 +329,7 @@ export function setRangeDetail(group:Group,detailed:boolean){
 
 export function ranges(rig:LightRig) {
   const all=new Group()
-  const peaks=rig.world(farHills)
+  const peaks=rig.surface(farHills)
   all.userData.crag=peaks.uniforms.uCrag={value:null as Texture|null}
   const homes=new Batch(),c=new Color()
   const rng=random(5928)

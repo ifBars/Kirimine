@@ -67,6 +67,10 @@ const terrainFragment=/* glsl */ `
     floorColor=mix(floorColor,vec3(.092,.128,.028)*(.48+leaf.r*3.1),smoothstep(.45,.8,cover));
     float soilMask=smoothstep(.48,.89,n.y+cover*.19-.1);
     vec3 pos=stoneUV(rockShape,vP*.197,n,projection,viewer,.018*(1.-soilMask));
+    #if COMPACT_SURFACE
+    // Zero weights skip all six cliff taps without branching over derivatives.
+    if(soilMask>=1.)projection=vec3(0.);
+    #endif
     vec3 rock=stoneDiffuse(pos,vP*.197,projection,rockTex);
     vec3 base=mix(rock*.62,floorColor,soilMask);
     vec3 detail=textureGrad(earth,st,dFdx(uv),dFdy(uv)).rgb;
@@ -328,7 +332,7 @@ export class Ground {
   }
 
   build(light:LightRig,t:Surfaces){
-    const mat=light.world(terrainFragment,{rockTex:t.rock,litterTex:t.litter,vergeTex:t.verge,rockShape:t.crag,earth:t.floor})
+    const mat=light.surface(terrainFragment,{rockTex:t.rock,litterTex:t.litter,vergeTex:t.verge,rockShape:t.crag,earth:t.floor})
     for(let tj=0;tj<NZ;tj+=TILE) for(let ti=0;ti<NX;ti+=TILE){
       const g=new Batch(),c=new Color()
       const stride=1

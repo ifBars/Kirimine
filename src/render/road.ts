@@ -10,10 +10,25 @@ import {treadLength,treadWidth} from './wet-treads'
 import {roadworks,workRow,maintenance,workAttributes} from './roadworks'
 import {galleryLo,galleryHi} from './weather'
 
-const pavementVertex=workAttributes+'attribute vec4 site; attribute vec2 operation;\n'+
-  worldVertex.replace('vUv = uv;','vUv = uv; repair=site; processAge=operation;')
+// The one-metre road rings resolve even the tightest skid curve. Interpolate
+// its centre on Mobile, retaining the fragment derivative for paint width.
+const skids=/* glsl */ `
+  #if COMPACT_SURFACE
+  varying vec4 skidPaths;
+  #endif
+  float skidPath(float s,float a){
+    return sin(s*(.034+.003*a)+a*17.)*(1.27+.17*a)+.47*cos(s*.094+a*2.)-.29;
+  }
+`
+const pavementVertex=skids+workAttributes+'attribute vec4 site; attribute vec2 operation;\n'+
+  worldVertex.replace('vUv = uv;',`vUv = uv; repair=site; processAge=operation;
+    #if COMPACT_SURFACE
+    for(int i=0;i<4;i++)skidPaths[i]=skidPath(uv.y,float(i));
+    #endif
+  `)
 
 const asphalt=/* glsl */ `
+  ${skids}
   ${bodyShadow}
   ${waterCode}
   ${maintenance}
@@ -49,8 +64,8 @@ const asphalt=/* glsl */ `
     float d=abs(x);
     float forest=vC.r;
     vec2 uv=vec2(x,s);
-    float fractures=noise2(uv*.167);
-    float stains=noise2(uv*vec2(.98,.132))*.64+.36*noise2(uv*.395);
+    float fractures=surfaceNoise(uv*.167);
+    float stains=surfaceNoise(uv*vec2(.98,.132))*.64+.36*surfaceNoise(uv*.395);
     float fine=noise2(uv*5.5);
     float edge=smoothstep(3.48,4.25,d+stains*.18-.09);
     vec3 normal=normalize(vN);
@@ -71,7 +86,7 @@ const asphalt=/* glsl */ `
     float wheelpath=abs(d-1.86);
     float polished=exp(-sq(3.2*(wheelpath-.79)));
     albedo*=1.-.117*polished;
-    float ravelling=noise2(uv*vec2(5.27,.23));
+    float ravelling=surfaceNoise(uv*vec2(5.27,.23));
     float trackWear=.44*ravelling+.56*stains;
     albedo*=mix(.795,1.154,trackWear);
     float fix=0.;
@@ -104,12 +119,17 @@ const asphalt=/* glsl */ `
     // A set of overlapping arcs burnt into the asphalt at different slip angles.
     float turn=smoothstep(.006,.021,abs(vC.g));
     float scorch=0.;
+    float skidWear=.1+.29*surfaceNoise(uv*vec2(7.,.12));
     for(int i=0;i<4;i++){
       float a=float(i);
-      float path=sin(s*(.034+.003*a)+a*17.)*(1.27+.17*a)+.47*cos(s*.094+a*2.)-.29;
+      #if COMPACT_SURFACE
+      float path=skidPaths[i];
+      #else
+      float path=skidPath(s,a);
+      #endif
       float width=.127+.019*a;
       float skid=stroke(abs(x-path)-.789,width)+.28*stroke(abs(x-path)-.789,width*1.74);
-      scorch+=skid*(.1+.29*noise2(uv*vec2(7.,.12)))*turn;
+      scorch+=skid*skidWear*turn;
     }
     albedo*=max(.46,1.-.73*scorch);
     if(d>3.18){
@@ -263,7 +283,7 @@ const slab=/* glsl */ `
     vec3 detail=textureGrad(reliefMap,st,dx,dy).rgb;
     vec3 c=textureGrad(slabMap,st,dx,dy).rgb*vC;
     vec2 coord=vec2(vP.x+vP.z,vP.y*.231)*1.4;
-    c*=.732+.395*noise2(coord);
+    c*=.732+.395*surfaceNoise(coord);
     float wet=0.;
     if(masonry>.5){
       vec2 axis=vec2(st.x/.237,st.y/.21);
@@ -272,8 +292,8 @@ const slab=/* glsl */ `
       float edge=1.-smoothstep(.0,.275,abs(fract(axis.x*.096)-.5)*10.41);
       float drip=noise2(axis*vec2(8.,.56))*.52+noise2(axis*vec2(1.8,.14))*.48;
       wet=smoothstep(.54,.81,drip)*(1.-smoothstep(.36,2.4,axis.y));
-      float salt=pow(noise2(axis*vec2(.47,1.7)),3.)*drip;
-      float moss=smoothstep(.42,.83,noise2(axis*.77)*.67+.61*wet+seam*.36);
+      float salt=pow(surfaceNoise(axis*vec2(.47,1.7)),3.)*drip;
+      float moss=smoothstep(.42,.83,surfaceNoise(axis*.77)*.67+.61*wet+seam*.36);
       c*=.76+.39*rock-.108*seam-.128*edge-.27*wet;
       c=mix(c,c*vec3(.43,.665,.268),moss);
       c+=vec3(.051,.049,.038)*salt;
@@ -320,7 +340,7 @@ export class Road {
   constructor(readonly light:LightRig,ground:Ground,t:Surfaces) {
     const course=ground.course
     const works=roadworks(course)
-    const pavement=light.world(asphalt,{
+    const pavement=light.surface(asphalt,{
       aggregate:t.road,rough:t.grain,old:t.seams,debris:t.verge,
       leaves:t.litter,concreteMap:t.concrete,
     },pavementVertex)
@@ -331,9 +351,9 @@ export class Road {
     uniform.rivalPos={value:vec(999,999,999)}
     uniform.rivalDir={value:vec(0,0,-1)}
     this.uniform=uniform
-    const side=light.world(vergeCode,{ground:t.litter,gravel:t.verge,soilRelief:t.floor})
-    const cement=light.world(slab,{slabMap:t.concrete,reliefMap:t.cast})
-    const stone=light.world(slab,{slabMap:t.wall,reliefMap:t.masonry})
+    const side=light.surface(vergeCode,{ground:t.litter,gravel:t.verge,soilRelief:t.floor})
+    const cement=light.surface(slab,{slabMap:t.concrete,reliefMap:t.cast},worldVertex,true)
+    const stone=light.surface(slab,{slabMap:t.wall,reliefMap:t.masonry},worldVertex,true)
     cement.uniforms.masonry={value:0}
     stone.uniforms.masonry={value:1}
     const c=new Color(), gray=new Color(.82,.864,.878)

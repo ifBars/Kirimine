@@ -93,7 +93,16 @@ export class Pass {
     this.recapture=true
   }
   set quality(v:Quality){this.configure(v,presets[v])}
-  configure(preset:Quality,graphics:Graphics){
+  configure(preset:Quality,graphics:Graphics,fullSurfaces=false){
+    // Desktop Performance also uses low lighting and relief.
+    const compact=!fullSurfaces&&!graphics.distantDetail&&!graphics.shadows&&
+      graphics.light==='low'&&graphics.relief==='low'
+    if(this.light.setCompactSurfaces(compact)&&this.ready){
+      const previous=this.renderer.getRenderTarget()
+      this.renderer.setRenderTarget(this.lens.main)
+      try{this.renderer.compile(this.scene,this.camera)}
+      finally{this.renderer.setRenderTarget(previous)}
+    }
     if(this.profile.shadows!==graphics.shadows)this.light.invalidate()
     this.light.uniforms.uCastShadows.value=graphics.shadows
     if(!graphics.liveMirrors)this.mirrors.release()
