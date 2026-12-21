@@ -43,17 +43,26 @@ export function testPhone(game:Game){
   // Round 1 (throttled, 70%): TAA ~3 ms, bloom ~2.5 ms, grass ~3.7 ms, particles ~1.6 ms,
   // and only ~13 ms from halving pixels. This round asks whether draw calls dominate:
   // the player car is 81 calls and 214k triangles.
-  const steps:[string,Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean,fullSurfaces?:boolean}][]=[['warm',{}],['warm',{}],['warm',{}],
-    ['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],
-    ['compact world',{}],['full world',{fullSurfaces:true}],['compact world',{}],['full world',{fullSurfaces:true}]]
-  let hideCar=false,fullCar=false
+  // Round 4: each mobile surface path against its full desktop path, all at the
+  // throttled floor. 'all full' vs 'all mobile' first, then one surface at a time
+  // switched back to full against the all-mobile baseline.
+  type Step=Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean,fullShade?:boolean,fullSurfaces?:boolean,fullFoliage?:boolean}
+  const allFull:Step={fullShade:true,fullSurfaces:true,fullFoliage:true}
+  const steps:[string,Step][]=[['warm',{}],['warm',{}],['warm',{}],
+    ['all full',allFull],['all mobile',{}],['all full',allFull],['all mobile',{}],
+    ['full car shading',{fullShade:true}],['all mobile',{}],
+    ['full world',{fullSurfaces:true}],['all mobile',{}],
+    ['full foliage',{fullFoliage:true}],['all mobile',{}]]
+  let hideCar=false,fullCar=false,fullShade=false
   // Round 2: hiding the car saved 57 -> 51 ms (calls cost no more than triangles).
   // Round 3 compares the compact-view car LOD against the full car.
   const lod=(pass.player as unknown as {lod?:{use:(c:boolean)=>void}}).lod
   if(lod){const use=lod.use.bind(lod);lod.use=c=>use(c&&!fullCar)}
   const ablateScale=fixed||.7
   const apply=(i:number)=>{
-    const {hideCar:hide,fullCar:full,fullSurfaces,...patch}=steps[i][1]
+    const {hideCar:hide,fullCar:full,fullShade:shade,fullSurfaces,fullFoliage,...patch}=steps[i][1]
+    pass.fullFoliage=!!fullFoliage
+    fullShade=!!shade
     hideCar=!!hide
     fullCar=!!full
     prefs.graphics={...mobile,scale:ablateScale,...patch}
@@ -129,6 +138,7 @@ export function testPhone(game:Game){
       cpu.length=submit.length=0
     }
     const hidden:{visible:boolean}[]=[]
+    if(fullShade)pass.player.panels.compact.value=false
     if(hideCar)pass.player.root.traverse(o=>{if(o.visible){o.visible=false;hidden.push(o)}})
     draw(...args)
     for(const o of hidden)o.visible=true

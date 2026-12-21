@@ -47,6 +47,8 @@ export type {Quality} from './quality'
 export class Pass {
   speedUnit:SpeedUnit='mph'
   framing=framing()
+  // The phone profiler can restore the original Mobile draws for one segment.
+  fullFoliage=false
   readonly scene=new Scene()
   readonly renderer:WebGLRenderer
   readonly light:LightRig
@@ -461,8 +463,11 @@ export class Pass {
     this.drainage(eye)
     this.portal(eye)
     const g=this.profile
-    this.trees.update(eye,g.vegetation,!g.distantDetail,g.shadows)
-    this.understory.update(eye,g.vegetation==='low',g.groundCover)
+    const mobile=!this.fullFoliage&&g.vegetation==='low'&&!g.distantDetail&&g.groundCover
+    this.trees.update(eye,g.vegetation,!g.distantDetail,g.shadows,mobile)
+    // Probes and shadows need geometry outside the driving camera too.
+    const mainOnly=!g.shadows&&!g.liveReflections&&!g.liveMirrors&&!this.light.probe.needsCapture
+    this.understory.update(eye,g.vegetation==='low',g.groundCover,mobile,mobile&&mainOnly?this.camera:undefined)
     this.silverGrass(eye,g.vegetation,g.groundCover)
     if(this.driven){
       const u=this.light.uniforms,c=this.driven,b=this.pursuing

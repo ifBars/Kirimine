@@ -1,5 +1,5 @@
 import {
-  Color, DodecahedronGeometry, IcosahedronGeometry, Matrix4, Mesh, Quaternion, ShaderMaterial,
+  Camera, Frustum, Sphere, Color, IcosahedronGeometry, Matrix4, Mesh, Quaternion,
   Texture, Vector3, BufferGeometry, Float32BufferAttribute, InstancedMesh, DynamicDrawUsage,
 } from 'three'
 import {CUT_IN, RUNOUT,clamp,random,mix,smooth,pointAt, type Station} from '../sim/course'
@@ -67,17 +67,49 @@ export function shoulder(ground:Ground,p:Station,d:number){
   return mix(y-.02,ground.height(a.x,a.z)-.12,factor)
 }
 
+// Alternate indices share all vertex attributes. Each upright spray is
+// one quad. Shuffle complete quads with a separate seed so shorter draws
+// thin both banks evenly without changing placement or desktop order.
+function mobileIndices(batch:Sprays,floor:boolean,seed:number){
+  const mobile=new Batch()
+  const rand=random(seed)
+  const source=batch.indices
+  for(let i=0;i<source.length;i+=6){
+    const start=source[i]
+    // Only creased litter shares a vertex row between successive quads.
+    // Skip the 4 mm crease and join its endpoints directly.
+    if(source[i+6]===start+2)i+=6
+    const end=source[i]+2
+    mobile.quad(start,start+1,end+1,end)
+  }
+  const indices=mobile.indices
+  if(!floor)for(let i=6;i<indices.length;i+=6){
+    const j=6*Math.floor(rand()*(i/6+1))
+    for(let k=0;k<6;k++){
+      const value=indices[i+k]
+      indices[i+k]=indices[j+k]
+      indices[j+k]=value
+    }
+  }
+  return new BufferGeometry().setIndex(indices).index!
+}
+type Patch={p:Vector3;plants:Mesh;floor:Mesh;original:BufferGeometry['index'][];mobile:BufferGeometry['index'][]}
+type Boulder={p:Vector3;matrix:Matrix4;kind:number;reach:number;bounds:Sphere}
+
 // Patches are batched along the road. Most plants can't be seen beyond the
 // next bank, so only the nearby stretches are submitted to the GPU.
 export class Understory {
   readonly loose:{s:number;d:number;size:number;angle:number;color:number}[]=[]
-  private patches:{p:Vector3;plants:Mesh;floor:Mesh}[]=[]
+  private patches:Patch[]=[]
   private stones:InstancedMesh[]=[]
   private facets:BufferGeometry[][]=[]
-  private readonly grid:MapGrid<{p:Vector3;matrix:Matrix4;kind:number;reach:number}>
+  private readonly grid:MapGrid<Boulder>
+  private readonly frustum=new Frustum()
+  private readonly vp=new Matrix4()
+  private mobile=false
   private current=vec(-9999,-9999,-9999)
   constructor(rig:LightRig,ground:Ground,t:Surfaces,atlas:Texture,clearance:Clearance){
-    const boulders:{p:Vector3;matrix:Matrix4;kind:number;reach:number}[]=[]
+    const boulders:Boulder[]=[]
     const branches=leavesMaterial(rig,atlas)
     const rock=rig.surface(stoneGL,{rock:t.rock,gravel:t.verge,crag:t.crag})
     for(let i=0;i<5;i++){
@@ -224,14 +256,17 @@ export class Understory {
             const sphere=shape.boundingSphere!.clone().applyMatrix4(mat)
             const {x,y,z}=sphere.center
             if(!clearance.collides(x,y,z,sphere.radius+.04,sphere.radius)){
-              boulders.push({p:center,matrix:mat,kind:model,reach:Math.max(14,sphere.radius*37)})
+              const reach=Math.max(14,sphere.radius*37)
+              const bounds=sphere.union(this.facets[model][1].boundingSphere!.clone().applyMatrix4(mat))
+              boulders.push({bounds,p:center,matrix:mat,kind:model,reach})
             }
           }
         }
       }
       const a=plants.add(rig.scene,branches,2)
       const b=floor.add(rig.scene,branches)
-      this.patches.push({p:asVec(course.sample((end+start)*.5)),plants:a,floor:b})
+      this.patches.push({p:asVec(course.sample((end+start)*.5)),plants:a,floor:b,
+        original:[a.geometry.index,b.geometry.index],mobile:[mobileIndices(plants,false,seed+1),mobileIndices(floor,true,seed+1)]})
     }
     this.grid=new MapGrid(boulders,b=>b.p)
   }
@@ -240,18 +275,35 @@ export class Understory {
   }
   private cover=true
   private low=false
-  update(eye:Vector3,low:boolean,cover=true){
-    if(this.low===low&&this.cover===cover&&eye.distanceToSquared(this.current)<2.6)return
+  update(eye:Vector3,low:boolean,cover=true,mobile=false,camera?:Camera){
+    if(!mobile&&!this.mobile&&this.low===low&&this.cover===cover&&eye.distanceToSquared(this.current)<2.6)return
+    if(camera){
+      camera.updateMatrixWorld()
+      this.frustum.setFromProjectionMatrix(this.vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    }
     this.cover=cover
     this.low=low
     this.current.copy(eye)
     for(const batch of this.patches){
+      if(mobile!==this.mobile){
+        const [plants,floor]=mobile?batch.mobile:batch.original
+        batch.plants.geometry.setIndex(plants)
+        batch.floor.geometry.setIndex(floor)
+        batch.plants.geometry.setDrawRange(0,Infinity)
+      }
       const d=batch.p.distanceToSquared(eye)
       batch.plants.visible=cover&&d<(low?6800:14900)
       batch.floor.visible=cover&&d<(low?3100:5330)
+      if(mobile&&batch.plants.visible){
+        const g=batch.plants.geometry
+        const density=1-.55*smooth(30,82,Math.sqrt(d))
+        g.setDrawRange(0,6*Math.round(g.index!.count/6*density))
+      }
     }
+    this.mobile=mobile
     for(const mesh of this.stones)mesh.count=0
     for(const b of this.grid.nearby(eye,low?80:114)){
+      if(camera&&!this.frustum.intersectsSphere(b.bounds))continue
       const distance=b.p.distanceToSquared(eye)
       if(distance>(low?6300:12900))continue
       // Only simplify the small silhouettes. A large crag can still fill
