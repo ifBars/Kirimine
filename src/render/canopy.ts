@@ -169,7 +169,7 @@ const treeVertex=/* glsl */ `
     vec3 b=a+vec3(1.,0.,-1.)*(1.-2.*upper);
     vec3 c=a+vec3(0.,1.,-1.)*(1.-2.*upper);
 
-    // Eight connected strips taper at the feet and tips. Widen the
+    // Connected strips taper at the feet and tips. Widen the
     // envelope as oblique views project the branches across more strips.
     float tilt=abs(dir.y);
     float width=1.;
@@ -311,6 +311,9 @@ const treeFragment=/* glsl */ `
 type Source={leaf:BufferGeometry;bark:BufferGeometry}
 export class Canopy {
   private readonly geometry=new PlaneGeometry(1,1,1,8)
+  // Six strips need less vertex work. Trim the transparent margins to
+  // offset the wider shoulders between rows while keeping the same atlas projections.
+  private readonly mobile=new PlaneGeometry(1,1,1,6).scale(.94,1,1)
   private readonly card=new PlaneGeometry(1,1)
   private readonly reflection:InstancedMesh
   private readonly kinds=new InstancedBufferAttribute(new Float32Array(32768),1).setUsage(DynamicDrawUsage)
@@ -381,6 +384,7 @@ export class Canopy {
     this.forest.add(stamps)
     this.bake()
     const shader=new ShaderMaterial({...settings,defines:{COMPACT:compact}})
+    this.mobile.setAttribute('treeKind',this.kinds)
     this.geometry.setAttribute('treeKind',this.kinds)
     this.card.setAttribute('treeKind',this.kinds)
     const m=this.batch=new InstancedMesh(this.geometry,shader,this.kinds.count)
@@ -399,6 +403,9 @@ export class Canopy {
     aux.visible=false
     aux.renderOrder=2
     rig.scene.add(m,aux)
+  }
+  simplify(active:boolean){
+    this.batch.geometry=active?this.mobile:this.geometry
   }
   bake(){
     const r=this.renderer,last=r.getRenderTarget()

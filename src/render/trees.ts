@@ -464,6 +464,7 @@ export class Woodland {
   private readonly meshBands=vec()
   private last=vec(Infinity,0,Infinity)
   private level:Quality='auto'
+  private mobile=false
   private compact=false
   private cast=true
   constructor(readonly rig:LightRig,readonly ground:Ground,t:Surfaces,atlas:Texture,renderer:WebGLRenderer,clearance:Clearance,portal:(d:number,depth:number)=>number){
@@ -524,19 +525,31 @@ export class Woodland {
           (Math.abs(n.x)+Math.abs(n.z))*radius<0)continue next
       }
       const levels=this.groups[tree.kind]
-      if(bands&1)levels[0].add(tree)
-      if(bands&2)levels[1].add(tree)
+      // The cached list has two metres of slack. Reject fully faded
+      // stands here using the current eye, before vertex wind and masking.
+      if(this.mobile){
+        const eye=this.canopy.eye.value
+        const d=Math.hypot(tree.x-eye.x,tree.y+6-eye.y,tree.z-eye.z)
+        if(d>=this.fullWindow.y)continue
+        if(d<this.meshBands.x+4)levels[0].add(tree)
+        if(d>this.meshBands.x-4)levels[1].add(tree)
+      }else{
+        if(bands&1)levels[0].add(tree)
+        if(bands&2)levels[1].add(tree)
+      }
       if(bands&4)levels[2].add(tree)
     }
     for(const levels of this.groups)for(const stand of levels)stand.upload()
   }
-  update(eye:Vector3,level:Quality='auto',compact=false,cast=true) {
+  update(eye:Vector3,level:Quality='auto',compact=false,cast=true,mobile=false) {
     // Move the LOD bands continuously even when the list of available
     // trees has not changed. The two-metre guard band covers reuse.
     this.canopy.eye.value.copy(eye)
     this.rig.uniforms.uShadowEye.value.copy(eye)
     this.rig.uniforms.uShadowReach.value=compact?30:44
-    if(eye.distanceToSquared(this.last)<3.6&&level===this.level&&compact===this.compact&&cast===this.cast)return
+    if(eye.distanceToSquared(this.last)<3.6&&level===this.level&&compact===this.compact&&cast===this.cast&&mobile===this.mobile)return
+    this.mobile=mobile
+    this.canopy.simplify(mobile)
     this.cast=cast
     this.compact=compact
     this.last.copy(eye)
@@ -544,9 +557,9 @@ export class Woodland {
     for(const levels of this.casters)for(const stand of levels)stand.count=0
     for(const stand of this.reflected)stand.count=0
     let n=0
-    const [near,medium,far]=compact?[12,35,148]:visibility[level]
+    const [near,medium,far]=mobile?[10,32,148]:compact?[12,35,148]:visibility[level]
     const fine=compact?0:{low:0,auto:16,high:24,ultra:33}[level]
-    const stampFrom=compact?19:28
+    const stampFrom=mobile?18:compact?19:28
     this.meshBands.set(near,fine,0)
     const begin=medium*.693
     this.fullWindow.set(begin,medium,far)

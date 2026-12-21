@@ -1,5 +1,5 @@
 /** Run with a local development server and an idle GPU.
- * node tools/check-canopy.mjs http://127.0.0.1:5187/ [--compact]
+ * node tools/check-canopy.mjs http://127.0.0.1:5187/ [--compact | --mobile]
  * Measures coverage across 6 rotations and 5 elevations per species, and
  * frame-to-frame discontinuities in the real shaders.
  * The lighting and post-processing still need a separate full-scene check.
@@ -10,7 +10,8 @@ import {chromium} from 'playwright'
 const url=new URL(process.argv.find(arg=>arg.startsWith('http://'))||'http://127.0.0.1:5173/')
 assert(['127.0.0.1','localhost'].includes(url.hostname))
 url.search='?test'
-const compact=process.argv.includes('--compact')
+const mobile=process.argv.includes('--mobile')
+const compact=mobile||process.argv.includes('--compact')
 const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome',headless:true,
   args:['--enable-gpu','--use-angle=d3d11','--ignore-gpu-blocklist','--mute-audio']})
 try{
@@ -21,7 +22,7 @@ try{
   await page.routeWebSocket('**/*',()=>{})
   await page.goto(url.href)
   await page.waitForFunction(()=>window.game?.active&&document.querySelector('#load')?.hidden,null,{timeout:70000})
-  const report=await page.evaluate(async()=>{
+  const report=await page.evaluate(async mobile=>{
     const g=window.game
     g.lost=true
     const {renderer:r,trees,camera,scene,light,lens}=g.pass
@@ -109,11 +110,13 @@ try{
         trees.update(camera.position.set(0,260,89+3*(rotation%2)),'ultra')
         trees.auxiliary(false)
       }
+      // Keep the reference stands at full range while testing the mobile strips.
+      canopy.simplify(mobile)
       for(const [distance,height,samples] of [[89,330,4],[89,280,0],[135,183,4],[220,120,4],[310,78,4]])
         results.push(run(distance,height,samples,rotation))
     }
     return {results,size:[canopy.atlas.width,canopy.atlas.height],gl:r.getContext().getError()}
-  })
+  },mobile)
   console.log(JSON.stringify(report))
   assert.deepEqual(errors,[])
   assert.equal(report.gl,0)
