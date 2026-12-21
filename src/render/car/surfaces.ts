@@ -130,6 +130,6 @@ export function physicalDetail(shader:Program,kind:number,cavity:boolean,hasMode
   shader.fragmentShader=(hasModelMatrix?'':'uniform mat4 modelMatrix;\n')+textile+
     shader.fragmentShader.replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
-      finishStock(normal,diffuseColor.rgb,roughnessFactor,normalize(vViewPosition),mat3(viewMatrix)*mat3(modelMatrix));
+      if(!uCompactCar)finishStock(normal,diffuseColor.rgb,roughnessFactor,normalize(vViewPosition),mat3(viewMatrix)*mat3(modelMatrix));
     `)
 }

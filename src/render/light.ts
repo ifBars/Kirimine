@@ -10,7 +10,7 @@ import {asset} from '../assets'
 import {RoadProbe,type PanelLighting} from './probe'
 import {skies,type Weather} from './weather'
 import {Beam,projectors} from './lamps'
-import {CarShadow,bodyShadow,enamelFinish,enamelUniforms,nightFinish,surfaceFinish} from './coach-light'
+import {CarShadow,bodyShadow,compactIndirect,enamelFinish,enamelUniforms,nightFinish,surfaceFinish} from './coach-light'
 import {grainType,physicalDetail} from './car/surfaces'
 
 export const surfaceNames = ['road','grain','seams','verge','litter','rock','concrete','wall','cedar','sky',
@@ -482,6 +482,11 @@ export class LightRig {
         .replace('vec3 totalSpecular =','reflectedLight.indirectSpecular*=.28;\nvec3 totalSpecular =')
         .replace('clearcoatSpecularDirect + clearcoatSpecularIndirect','clearcoatSpecularDirect + .3*clearcoatSpecularIndirect')
       if(cavity||grain)physicalDetail(shader,grain,cavity,!!finish)
+      if(!vehicle)return
+      // A uniform branch keeps camera changes on the already linked program.
+      shader.uniforms.uCompactCar=panels?.compact??{value:false}
+      shader.fragmentShader='uniform bool uCompactCar;\n'+shader.fragmentShader
+        .replace(/#include <lights_fragment_maps>\s*#include <lights_fragment_end>/,compactIndirect)
     }
     return material
   }

@@ -157,6 +157,29 @@ export const nightFinish=/* glsl */ `
     return lit*uNight;
   }
 `
+// Use the base BRDF lookup for both layers at chase distance. Keep the
+// direct sun glint and the local panel reflection, but share the rough
+// environment sample and omit indirect multiple scattering.
+export const compactIndirect=/* glsl */ `
+  if(uCompactCar){
+    #ifdef USE_ENVMAP
+      iblIrradiance=getIBLIrradiance(geometryNormal);
+      radiance=getIBLRadiance(geometryViewDir,geometryNormal,material.roughness);
+    #endif
+    vec2 dfg=material.dfg;
+    vec3 dielectric=material.specularColor*dfg.x+dfg.y;
+    reflectedLight.indirectDiffuse=(irradiance+iblIrradiance)*RECIPROCAL_PI*
+      material.diffuseContribution*(1.-dielectric);
+    reflectedLight.indirectSpecular=radiance*(material.specularColorBlended*dfg.x+dfg.y);
+    #ifdef USE_CLEARCOAT
+      clearcoatSpecularIndirect=radiance*(material.clearcoatF0*dfg.x+dfg.y);
+    #endif
+  }else{
+    #include <lights_fragment_maps>
+    #include <lights_fragment_end>
+  }
+`
+
 export const surfaceFinish=/* glsl */ `
   vec3 worldNormal=inverseTransformDirection(normal,viewMatrix);
   vec3 towardViewer=normalize(cameraPosition-vLightWorld);
@@ -213,7 +236,7 @@ export const enamelUniforms=/* glsl */ `
     vec2 uv=scatter*q;
     uv+=.0029*sin(q.yx*47.+q.xy*18.);
     vec3 bead=coachDrop(uv,.022,footprint);
-    if(footprint<.004){
+    if(!uCompactCar&&footprint<.004){
       vec3 mist=coachDrop(uv.yx+.26,.009,footprint);
       mist.z*=1.-smoothstep(.002,.004,footprint);
       if(mist.z>bead.z)bead=mist.yxz;
@@ -237,7 +260,11 @@ export const enamelFinish=/* glsl */ `
   float satin=uFinish==1.?smoothstep(.32,.55,roughness)*(1.-.73*film):0.;
   level+=satin*2.85;
   if(uFinish<=2.)level=max(.24,level-.49*film+.66*bead.w);
-  vec3 ref=panelReflection(R,vLightWorld,level,uPanelCenter,uPanelSide,uPanelUp);
+  // A stationary Mobile probe has already finished its crossfade.
+  vec3 ref;
+  if(uCompactCar&&uLocalMix>=1.)
+    ref=textureLod(uLocalB,lookupRay(R,vLightWorld,uSourceB,uPanelCenter,uPanelSide,uPanelUp),level).rgb;
+  else ref=panelReflection(R,vLightWorld,level,uPanelCenter,uPanelSide,uPanelUp);
   vec3 roadTint=mix(vec3(.93,.97,1.03),vec3(1.14,1.07,1.),uNight);
   ref=min(vec3(8.),ref)*roadTint;
   if(uFinish==1.) {

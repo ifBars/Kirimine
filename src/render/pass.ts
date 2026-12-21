@@ -221,6 +221,7 @@ export class Pass {
     this.mirrors.release()
     this.hideRival()
     if(this.player){
+      this.player.panels.compact.value=false
       this.player.castShadow(false)
       this.player.root.visible=false
     }
@@ -323,6 +324,7 @@ export class Pass {
     this.light.uniforms.uInspection.value.set(0,-999,0)
     if(cam.view?.enabled)cam.clearViewOffset()
     const compact=!this.profile.distantDetail&&!this.lens.photo&&!this.pointers.yaw&&(mode==='chase'||mode==='wide')
+    player.panels.compact.value=compact&&this.profile.light==='low'
     player.pose(this.course,car,dt,car,brake,mode==='driver',this.speedUnit,power,this.fx.windshieldMist,compact)
     const body=player.root
     this.light.setCar(body,brake)
@@ -374,6 +376,7 @@ export class Pass {
     }
   }
   orbitCamera(garage=false,detail:'front'|'rear'|null=null) {
+    this.player.panels.compact.value=false
     const {theta,phi,range,fov}=this.orbit
     const cam=this.camera, player=this.player
     const car=detail?player.wheelTarget(detail==='front',this.center):player.root.position
@@ -401,12 +404,14 @@ export class Pass {
     else cam.updateProjectionMatrix()
   }
   tracking(s:number){
+    this.player.panels.compact.value=false
     this.rolling=true
     const shot=1000+this.rollCam.place(this.camera,this.player,this.course,s)
     if(shot!==this.lastCut)this.lens.cut()
     this.lastCut=shot
   }
   trackside(s:number){
+    this.player.panels.compact.value=false
     const cam=this.camera
     // Place a photographer just inside the rail, on the outside of a bend.
     // Reset every short section to keep line of sight on downhill hairpins.

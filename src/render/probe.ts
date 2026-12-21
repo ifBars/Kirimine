@@ -115,6 +115,7 @@ export class RoadProbe {
  * rolling cube references when a car becomes the nearby rival, and retain its
  * own tangent frame and sill height even on the single-probe settings. */
 export class PanelLighting {
+  readonly compact={value:false}
   readonly uniforms
   constructor(probe:RoadProbe,center:Vector3,side:Vector3,up:Vector3){
     const u=probe.uniforms

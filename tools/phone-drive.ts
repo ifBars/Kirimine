@@ -43,16 +43,20 @@ export function testPhone(game:Game){
   // Round 1 (throttled, 70%): TAA ~3 ms, bloom ~2.5 ms, grass ~3.7 ms, particles ~1.6 ms,
   // and only ~13 ms from halving pixels. This round asks whether draw calls dominate:
   // the player car is 81 calls and 214k triangles.
-  const steps:[string,Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean}][]=[['warm',{}],['warm',{}],['warm',{}],
+  const steps:[string,Partial<typeof mobile>&{hideCar?:boolean,fullCar?:boolean,fullShade?:boolean}][]=[['warm',{}],['warm',{}],['warm',{}],
+    ['full shading',{fullShade:true}],['compact shading',{}],['full shading',{fullShade:true}],
+    ['compact shading',{}],['full shading',{fullShade:true}],
     ['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}],['car LOD',{}],['full car',{fullCar:true}]]
-  let hideCar=false,fullCar=false
+  let hideCar=false,fullCar=false,fullShade=false
   // Round 2: hiding the car saved 57 -> 51 ms (calls cost no more than triangles).
-  // Round 3 compares the compact-view car LOD against the full car.
+  // Compare shading first with mesh LOD held constant, then vary mesh LOD
+  // with compact shading held constant. position() restores shading each frame.
   const lod=(pass.player as unknown as {lod?:{use:(c:boolean)=>void}}).lod
   if(lod){const use=lod.use.bind(lod);lod.use=c=>use(c&&!fullCar)}
   const ablateScale=fixed||.7
   const apply=(i:number)=>{
-    const {hideCar:hide,fullCar:full,...patch}=steps[i][1]
+    const {hideCar:hide,fullCar:full,fullShade:shade,...patch}=steps[i][1]
+    fullShade=!!shade
     hideCar=!!hide
     fullCar=!!full
     prefs.graphics={...mobile,scale:ablateScale,...patch}
@@ -128,6 +132,7 @@ export function testPhone(game:Game){
       cpu.length=submit.length=0
     }
     const hidden:{visible:boolean}[]=[]
+    if(fullShade)pass.player.panels.compact.value=false
     if(hideCar)pass.player.root.traverse(o=>{if(o.visible){o.visible=false;hidden.push(o)}})
     draw(...args)
     for(const o of hidden)o.visible=true
