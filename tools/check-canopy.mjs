@@ -21,11 +21,12 @@ try{
   await page.routeWebSocket('**/*',()=>{})
   await page.goto(url.href)
   await page.waitForFunction(()=>window.game?.active&&document.querySelector('#load')?.hidden,null,{timeout:70000})
-  const report=await page.evaluate(()=>{
+  const report=await page.evaluate(async()=>{
     const g=window.game
     g.lost=true
     const {renderer:r,trees,camera,scene,light,lens}=g.pass
     const {canopy}=trees
+    const {MapGrid}=await import('/src/render/spatial.ts')
     // Frame the seven species against black. Saturated white haze makes
     // every surviving sample a unit of coverage without replacing shaders.
     const field=trees.trees.splice(0)
@@ -48,6 +49,7 @@ try{
 
     // Keep both representations resident, including for the distant
     // reference meshes that the game would normally have culled.
+    trees.grid=new MapGrid(trees.trees,t=>t)
     trees.update(camera.position.set(0,260,89),'ultra')
     trees.auxiliary(false)
     const run=(distance,height,samples,rotation)=>{
@@ -103,6 +105,7 @@ try{
           const matrix=t.matrix.clone().makeRotationY(.17+i*.64+rotation*(1.812+.421*i))
           trees.trees[i]={...t,matrix:matrix.setPosition(t.x,t.y,t.z)}
         }
+        trees.grid=new MapGrid(trees.trees,t=>t)
         trees.update(camera.position.set(0,260,89+3*(rotation%2)),'ultra')
         trees.auxiliary(false)
       }

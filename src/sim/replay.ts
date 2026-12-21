@@ -5,7 +5,7 @@ import {readVehicleTelemetry,type VehicleTelemetry} from './vehicle'
 
 type Frame={time:number;cut:boolean;car:Vehicle;brake:number;throttle:number;power:VehicleTelemetry;other?:Vehicle;otherBrake:number;otherThrottle:number}
 
-const interpolate=(a:Vehicle,b:Vehicle,u:number):Vehicle=>{
+export const interpolate=(a:Vehicle,b:Vehicle,u:number):Vehicle=>{
   const yaw=b.yaw-a.yaw
   return {
     s:mix(a.s,b.s,u),lateral:mix(a.lateral,b.lateral,u),
@@ -44,7 +44,7 @@ export class Replay {
     const power=readVehicleTelemetry(stage.car)
     this.frames.push({time:t,cut,car:{...stage.car},brake,throttle:power.throttle,power,
       other:stage.other?{...stage.other}:undefined,otherBrake:stage.otherBrake,
-      otherThrottle:stage.other?readVehicleTelemetry(stage.other).throttle:0})
+      otherThrottle:stage.otherThrottle})
   }
   start(){
     this.time=0

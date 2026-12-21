@@ -67,6 +67,10 @@ const filterTaps=(start:number,end:number)=>Array.from({length:end-start},(_,i)=
         spin=golden*spin;`).join('\n')
 export const shadowCode = /* glsl */ `
   uniform highp sampler2DShadow uShadow;
+  uniform highp sampler2DShadow uForestDepth;
+  uniform mat4 uForestMatrix;
+  uniform vec3 uShadowEye;
+  uniform float uShadowReach;
   uniform highp sampler2D uSunDepth;
   uniform int uPenumbra;
   uniform bool uCastShadows;
@@ -78,11 +82,20 @@ export const shadowCode = /* glsl */ `
   uniform float uWet,uRain,uOvercast,uFog,uOutside,uSolar;
   float sunVisibility(vec3 p,vec3 n) {
     if (uNight>.5) return 0.;
-    if (!uCastShadows) return .58;
+    // The moving atlas jumps ten metres at a time. Crossfade in eye space
+    // while both maps still have coverage, including on the sunward side.
+    float range=distance(p,uShadowEye);
+    float fade=uCastShadows?smoothstep(.48*uShadowReach,uShadowReach,range):1.;
+    float distant=.42;
+    if(fade>0.){
+      vec3 farUV=(uForestMatrix*vec4(p+uSun*.67,1.)).xyz;
+      if(max(abs(farUV.x-.5),abs(farUV.y-.5))<.499){
+        float lit=textureLod(uForestDepth,farUV,0.);
+        distant=mix(.135,.835,lit);
+      }
+      if(fade>=1.)return distant;
+    }
     vec4 q = uSunMatrix*vec4(p+n*.026+uSun*.028,1.);
-    vec2 edge=abs(q.xy-.5);
-    float fade=smoothstep(.41,.493,max(edge.x,edge.y));
-    if(fade==1.)return .42;
     vec2 unit=1./vec2(textureSize(uShadow,0));
     if(uPenumbra>0&&distance(p,cameraPosition)<57.){
       // Blue tags transparent canopy blockers. Advect only that part of
@@ -122,7 +135,7 @@ export const shadowCode = /* glsl */ `
       float light=0.;
       ${filterTaps(0,8)}
       if(uPenumbra>1){${filterTaps(8,13)}}
-      return mix(light/samples,.42,fade);
+      return mix(light/samples,distant,fade);
     }
     vec2 pixel=1.32*unit;
     float v=0.;
@@ -131,7 +144,7 @@ export const shadowCode = /* glsl */ `
     v+=texture(uShadow,q.xyz+vec3(pixel*vec2(.81,-.36),0.));
     v+=texture(uShadow,q.xyz+vec3(pixel*vec2(-.3,-.8),0.));
     v+=texture(uShadow,q.xyz);
-    return mix(v*.2,.42,fade);
+    return mix(v*.2,distant,fade);
   }
 `
 // The same path through air must attenuate a painted sign, a mesh imported
@@ -331,7 +344,10 @@ export class LightRig {
       void main(){if(texture2D(atlas,vUv).a<.39)discard; ${encodeBlocker} gl_FragColor.b=1.;}`,
   })
   readonly uniforms={
+    uWirePixel:{value:0},
     uSunMatrix:{value:new Matrix4()},uShadow:{value:null as DepthTexture|null},uCastShadows:{value:true},
+    uForestMatrix:{value:new Matrix4()},uForestDepth:{value:null as DepthTexture|null},
+    uShadowEye:{value:vec()},uShadowReach:{value:44},
     uSunDepth:{value:null as Texture|null},uPenumbra:{value:0},uScatterAngle:{value:0},uBreezeTime:{value:0},
     uSun:{value:vec(.59,.44,-.79).normalize()}, uSunlight:{value:vec()},uSolar:{value:1},
     uSky:{value:vec()}, uHaze:{value:vec()}, uNight:{value:0}, uClock:{value:0},

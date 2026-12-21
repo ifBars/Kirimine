@@ -37,6 +37,17 @@ const survey = [
   [45,-51,73], [52,86,66], [35,-58,79],
 ] as const
 
+// The valley road crosses two long spurs. Leave a straight through the
+// rockfall gallery (2058–2106 m) and a tangent into the finish tunnel.
+const valley = [
+  [115,19,175], [52,-37,160], [36,26,148], [64,-8,170],
+  [72,180,118], [87,-22,167], [77,45,152], [69,-23,185],
+  [71,-180,115], [132,21,160], [48,-43,158], [57,35,140],
+  [50,-29,155], [38,16,177],
+] as const
+export const courses={kirimine:'Kirimine Pass',aoba:'Aoba Valley'}
+export type CourseId=keyof typeof courses
+
 export const pointAt = (p: Station, d = 0, h = 0) =>
   ({x:p.x + p.cos*d, y:p.y + p.bank*d + h, z:p.z + p.sin*d})
 
@@ -50,9 +61,9 @@ export class Course implements Track {
   readonly bends: Bend[] = []
   readonly length: number
   readonly drop: number
-  constructor() {
+  constructor(readonly id:CourseId='kirimine') {
     let end = 0
-    for (const [straight, degrees, radius] of survey) {
+    for (const [straight, degrees, radius] of id==='aoba'?valley:survey) {
       const start = end + straight
       const angle = rad * degrees
       const curve = Math.abs(angle * radius)
@@ -70,7 +81,9 @@ export class Course implements Track {
       return Math.sign(corner.angle) / corner.radius
         * smooth(0, ramp, Math.min(s-corner.start,corner.end-s))
     }
-    const gradeAt = (s: number) => -.055 + .019*Math.cos(s*.017)
+    const gradeAt = (s: number) => id==='aoba'?
+      -.032+.009*Math.cos(s*.012)+.006*Math.sin(s*.021):
+      -.055 + .019*Math.cos(s*.017)
       + .014*Math.sin(s*.035) + .009*Math.sin(s*.0081)
     for (let s = -CUT_IN; s <= this.length + RUNOUT; s += step) {
       const curvature = curvatureAt(s)

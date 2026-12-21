@@ -4,7 +4,7 @@ import {screenMode} from './ui/fullscreen'
 import {Pass,type View} from './render/pass'
 import {models} from './render/car/model'
 import {sections,sliders,type Detail,type Section} from './ui/workshop'
-import {Course,clamp} from './sim/course'
+import {Course,clamp,courses} from './sim/course'
 import {Stage,events,step} from './sim/stage'
 import type {Controls,Vehicle} from './sim/types'
 import {Replay} from './sim/replay'
@@ -20,11 +20,13 @@ import {clock} from './ui/gauges'
 import {Hud} from './ui/hud'
 import {svg} from './ui/icons'
 import {readVehicleTelemetry} from './sim/vehicle'
-import {aaList,features,isLite,lite,presetOrder,presets,resolutions,type Feature} from './render/quality'
+import {aaList,AutoScale,features,isLite,lite,mobile,presetOrder,presets,resolutions,type Feature} from './render/quality'
 import {photoSide} from './render/camera'
 import {framing,roadShutter} from './render/chase'
 import {speedUnits} from './sim/speed'
 import {hairpins} from './sim/practice'
+import {Duel} from './net/duel'
+import {codePattern} from './net/state'
 
 type Shot=View|'trackside'|'tracking'
 const angles:Shot[]=['trackside','chase','tracking','wide','driver','hood','nose']
@@ -35,9 +37,9 @@ const empty=neutral()
 const visibleButtons=()=>Array.from(document.querySelectorAll<HTMLElement>('.page:not([hidden]) :is(button,input,a)')).filter(b=>
   b.tabIndex>=0&&!b.matches(':disabled')&&b.getClientRects().length>0&&!b.closest('[hidden]'))
 
-class Game {
+export class Game {
   readonly prefs=preferences()
-  readonly pass=new Pass(get<HTMLCanvasElement>('world'))
+  readonly pass=new Pass(get<HTMLCanvasElement>('world'),new Course(this.prefs.course))
   readonly stage=new Stage(this.pass.course)
   readonly ui=new Hud(this.pass.course,this.prefs)
   readonly sound=new SoundEngine()
@@ -63,6 +65,9 @@ class Game {
   private dirty=true
   private requestSave=false
   private lost=false
+  private duel?:Duel
+  private readonly autoScale=new AutoScale()
+  private get model(){return this.stage.online?(this.duel?.guest?'tsuru':'kaido'):this.prefs.model}
 
   async start(){
     const p=this.prefs,r=this.pass
@@ -87,6 +92,17 @@ class Game {
     loading(1)
     requestAnimationFrame(()=>{
       this.active=true
+      try{
+        const invite=sessionStorage.getItem('touge:join')
+        sessionStorage.removeItem('touge:join')
+        if(invite){
+          const [address,code]=JSON.parse(invite)
+          this.act('online')
+          slider('roomCode').value=code
+          slider('serverURL').value=address
+          this.act('join')
+        }
+      }catch{}
       this.draw(performance.now())
       get('load').classList.add('done')
       setTimeout(()=>get('load').hidden=true,550)
@@ -94,6 +110,10 @@ class Game {
   }
   private bind(){
     const world=this.pass.canvas
+    slider('serverURL').value=import.meta.env.VITE_RACE_SERVER||
+      (location.host&&!location.hostname.endsWith('.github.io')?location.origin.replace(/^http/,'ws')+'/race':'')
+    slider('roomCode').addEventListener('keydown',e=>{if(e.key==='Enter')this.act('join')})
+    window.addEventListener('pagehide',()=>this.duel?.close())
     get('screen').addEventListener('click',e=>{
       const el=(e.target as Element).closest<HTMLButtonElement>('button[data-do]')
       if(!el)return
@@ -108,7 +128,7 @@ class Game {
     document.addEventListener('webkitfullscreenchange',resize)
     window.addEventListener('resize',resize)
     const autoPause=()=>{
-      if(this.page==='race')this.act('pause')
+      if(this.page==='race'&&!this.stage.online)this.act('pause')
       if(this.page==='replay')this.replay.playing=false
       this.input.reset()
       this.last=0
@@ -273,7 +293,7 @@ class Game {
       this.pass.lens.photo=page==='photo'
       this.pass.resize()
     }
-    if(!pauseScreens.includes(page))this.scenePage=page
+    if(!pauseScreens.includes(page))this.scenePage=page==='maps'||page==='online'?'home':page
     if(page==='result')this.scenePage='result'
     this.pass.pointers.yaw=this.pass.pointers.pitch=0
     this.ui.page(page)
@@ -281,8 +301,66 @@ class Game {
     this.snap=this.dirty=true
     this.last=0
   }
+  private lobby(message=''){
+    get('roomStatus').textContent=message
+    get('roomWaiting').hidden=true
+    get('roomSetup').hidden=false
+    get<HTMLDetailsElement>('serverDetails').open=!slider('serverURL').value
+    this.open('online')
+  }
+  private join(create:boolean){
+    if(this.duel||this.page!=='online')return
+    const address=slider('serverURL').value.trim()
+    const code=create?'':slider('roomCode').value.trim().toUpperCase()
+    if(!address){this.lobby('Enter the race server address to play.');return}
+    if(!create&&!codePattern.test(code)){this.lobby('Enter the six characters from your host.');return}
+    const route=code.startsWith('A')?'aoba':'kirimine'
+    if(code&&route!==this.pass.course.id){
+      try{sessionStorage.setItem('touge:join',JSON.stringify([address,code]))}
+      catch{this.lobby('Choose '+courses[route]+' in Maps, then join again.');return}
+      location.hash=route
+      location.reload()
+      return
+    }
+    const p=this.prefs
+    get('roomStatus').textContent='Connecting…'
+    get('roomSetup').hidden=true
+    try{
+      this.duel=new Duel(address,code,{route:this.pass.course.id,weather:p.weather,night:p.night},this.stage,{
+        created:invite=>{
+          get('invite').textContent=invite
+          get('roomWaiting').hidden=false
+          get('roomStatus').textContent='Share this code with the other driver.'
+        },
+        pair:(weather,night)=>{
+          this.stage.startOnline(!!code,3)
+          this.stage.phase='grid'
+          this.input.reset()
+          this.pass.select(this.model,code?1:0)
+          this.pass.environment(weather,night)
+          get('screen').classList.add('duel')
+          this.startRun()
+        },
+        start:delay=>{
+          this.stage.startOnline(!!code,delay)
+          this.last=performance.now()
+        },
+        result:()=>this.ui.results(this.stage),
+        left:reason=>{
+          if(this.stage.run.finished&&this.stage.online){
+            this.ui.toast(reason,5)
+            get('summary').querySelector('b')!.textContent='Disconnected'
+            return
+          }
+          this.home()
+          this.lobby(reason)
+        },
+      })
+    }catch{this.lobby('Check the server address and use ws:// or wss://.')}
+  }
   private startRun(){
-    this.stage.start(this.prefs.event,this.prefs.hairpin,this.prefs.garage[this.prefs.model].tune)
+    if(this.prefs.adaptive&&this.prefs.cap30&&this.pass.scale>.55)this.pass.rescale(.55)
+    if(!this.stage.online)this.stage.start(this.prefs.event,this.prefs.hairpin,this.prefs.garage[this.prefs.model].tune)
     this.pass.fx.clear()
     this.replay.reset()
     this.replay.record(this.stage,0)
@@ -291,6 +369,14 @@ class Game {
     this.open('race')
   }
   private home(){
+    this.duel?.close()
+    this.duel=undefined
+    get('screen').classList.remove('duel')
+    if(this.stage.online){
+      const p=this.prefs
+      this.pass.select(p.model,p.paint[p.model],p.garage[p.model])
+      this.pass.environment(p.weather,p.night)
+    }
     this.input.reset()
     this.pass.fx.clear()
     this.pass.hideRival()
@@ -336,7 +422,8 @@ class Game {
         this.open(this.photoSource)
         if(this.photoSource==='pause')this.scenePage='race'
         break
-      case 'garage': this.open('home');break
+      case 'online':this.home();break
+      case 'maps':case 'garage': this.open('home');break
       case 'settings':case 'controls': this.open(this.from);break
       case 'pause':this.open('race');break
       case 'race':this.act('pause');break
@@ -351,6 +438,7 @@ class Game {
 
   act(action:string){
     if(!this.active)return
+    if(this.stage.online&&['photo','nextTurn','weather','sun','settings','controls'].includes(action))return
     const p=this.prefs,r=this.pass,dir=action.endsWith('-')?-1:1
     if(!['recover','snap','resume','restart','playback','pause','drive'].includes(action))this.sound.cue('select')
     if(this.page==='garage'){
@@ -382,9 +470,23 @@ class Game {
       return
     }
     switch(action){
+      case 'online':this.lobby();return
+      case 'create':case 'join':this.join(action==='create');return
+      case 'maps':this.open('maps');return
+      case 'aoba':case 'kirimine':
+        if(action===r.course.id){this.open('home');return}
+        // The terrain, baked tree atlas and static light volumes belong to
+        // one pass. Unload them before building another on low-memory GPUs.
+        p.course=action
+        remember(p)
+        location.hash=action
+        location.reload()
+        return
       case 'home':this.home();return
       case 'back':case 'resume':this.back();return
-      case 'drive':case 'restart':this.startRun();return
+      case 'drive':case 'restart':
+        if(this.stage.online){this.home();this.lobby();return}
+        this.startRun();return
       case 'nextTurn':
         p.hairpin=(p.hairpin+1)%hairpins
         this.commit()
@@ -396,6 +498,7 @@ class Game {
       case 'pause':
         if(this.page==='race'){
           this.input.reset()
+          get('pauseTitle').textContent=this.stage.online?'Race continues':'Paused'
           this.open('pause')
         }
         return
@@ -508,8 +611,16 @@ class Game {
         }else void mode.toggle().catch(()=>this.ui.toast('Fullscreen is unavailable in this browser.',4))
         return
       }
+      case 'mobile':
+        p.quality='low'
+        p.adaptive=true
+        p.graphics={...mobile}
+        p.blur=false
+        r.configure(p.quality,p.graphics)
+        break
       case 'lite':case 'quality+':case 'quality-':{
-        const choice=action==='lite'?'lite':next(presetOrder,isLite(p.graphics)?'lite':p.quality,dir)
+        const choice=action==='lite'?'lite':next(presetOrder,p.adaptive||isLite(p.graphics)?'lite':p.quality,dir)
+        p.adaptive=false
         p.quality=choice==='lite'?'low':choice
         p.graphics={...(choice==='lite'?lite:presets[p.quality])}
         if(choice==='lite')p.blur=false
@@ -517,6 +628,7 @@ class Game {
         break
       }
       case 'scale+':case 'scale-':
+        p.adaptive=false
         p.graphics.scale=next(resolutions,p.graphics.scale,dir)
         r.configure(p.quality,p.graphics)
         break
@@ -586,7 +698,7 @@ class Game {
         return
       }
     }
-    if(code==='KeyP'&&!['settings','controls'].includes(page)){
+    if(code==='KeyP'&&!['settings','controls','maps','online'].includes(page)){
       this.act(page==='photo'?'back':'photo')
       return
     }
@@ -602,7 +714,9 @@ class Game {
     const focused=document.activeElement
     if(pad&&code==='Enter'&&focused instanceof HTMLButtonElement){focused.click();return}
     if(page==='home'){
-      if(code==='KeyT'){
+      if(code==='KeyB')this.act('maps')
+      else if(code==='KeyO')this.act('online')
+      else if(code==='KeyT'){
         this.prefs.event='practice'
         this.commit()
         this.startRun()
@@ -612,6 +726,16 @@ class Game {
       else if(code==='KeyC')this.act('controls')
       else if(code==='Enter'||code==='Space')this.act('drive')
       else if(vertical)this.focus(vertical)
+      return
+    }
+    if(page==='online'){
+      if(vertical)this.focus(vertical)
+      if(code==='Enter')this.act(slider('roomCode').value?'join':'create')
+      return
+    }
+    if(page==='maps'){
+      if(code==='Enter'||code==='Space')this.act(this.prefs.course==='aoba'?'kirimine':'aoba')
+      if(vertical||horiz)this.focus(vertical||horiz)
       return
     }
     if(page==='photo'){
@@ -675,6 +799,8 @@ class Game {
 
   private drive(dt:number,v:Controls) {
     const stage=this.stage
+    if(stage.online&&stage.phase==='grid')return
+    if(stage.online)this.duel?.step(this.last)
     const original=stage.phase,lights=Math.ceil(stage.countdown)
     stage.update(dt,{...v,response:this.prefs.response},s=>{
       if(this.prefs.graphics.particles)this.pass.fx.sample(s.car,step)
@@ -683,6 +809,7 @@ class Game {
     if(original!==stage.phase&&stage.phase==='drive')this.sound.cue('go')
     if(stage.phase==='countdown'&&lights!==Math.ceil(stage.countdown))this.sound.cue('select')
     this.lastBrake=stage.phase==='drive'?readVehicleTelemetry(stage.car).braking:0
+    if(stage.online)this.duel?.publish(this.last,this.lastBrake,readVehicleTelemetry(stage.car).throttle)
     if(stage.car.impact>this.previousImpact+.1&&this.prefs.rumble)this.input.rumble(stage.car.impact)
     this.previousImpact=stage.car.impact
     if(stage.phase==='finish'){
@@ -702,6 +829,7 @@ class Game {
     const stage=this.stage,r=this.pass,p=this.prefs
     const input=this.input.poll(this.page==='race')
     if(this.page==='race')this.drive(dt,input)
+    else if(stage.online&&this.page==='pause')this.drive(dt,empty)
     const page=this.page
     const moving=page==='race'
     const view=page==='photo'?this.photoSource:this.scenePage
@@ -720,21 +848,24 @@ class Game {
     const controls=rep?{...empty,brake,throttle:rep.throttle}:moving?
       {...input,brake,throttle:power.throttle}:empty
     const audioView=play?this.shot:menu?'menu':p.view
-    const pop=this.sound.update(car,controls,dt,sound,listen(r.course,car,p.model==='kaido',audioView,other,
-      rep?.otherThrottle??(other?readVehicleTelemetry(other).throttle:0),play?clamp(Math.sqrt(this.replay.rate),.61,1.21):1,
+    const pop=this.sound.update(car,controls,dt,sound,listen(r.course,car,this.model==='kaido',audioView,other,
+      rep?.otherThrottle??stage.otherThrottle,play?clamp(Math.sqrt(this.replay.rate),.61,1.21):1,
       r.light.uniforms.uRain.value),power)
     this.ui.tick(now)
-    if(moving)this.ui.race(stage,this.input.usingPad)
     // Pace only the renderer. Continue reading touch controls and advancing
     // the simulation, replay clock and sound on every display tick.
-    if(p.cap30&&streaming&&!this.dirty&&!this.snap&&!this.first){
+    if((p.cap30||p.adaptive)&&streaming&&!this.dirty&&!this.snap&&!this.first){
       if(now+1<this.nextFrame){
         this.skippedTime+=dt
         return
       }
-      const period=1000/30
+      const period=1000/(p.cap30||menu?30:60)
       this.nextFrame=(now-this.nextFrame>=period?now:this.nextFrame)+period
     }else this.nextFrame=0
+    if(moving)this.ui.race(stage,this.input.usingPad)
+    if(p.adaptive&&moving&&!this.snap&&stage.phase==='drive')
+      r.rescale(this.autoScale.sample(now,r.scale,p.cap30))
+    else this.autoScale.reset()
     const running=(!this.first&&!this.snap&&streaming)?Math.min(.136,dt+this.skippedTime):0
     this.skippedTime=0
     if(!this.dirty&&!streaming&&!this.first&&!r.lens.settling&&!this.requestSave)return
@@ -778,7 +909,7 @@ class Game {
       }
     }
     const blur=(moving||play)&&!this.snap&&!replayCut&&p.blur&&visualDt>0?roadShutter(car,play?dt:visualDt):0
-    const flash=visualDt>0&&!replayCut?flameEnergy(pop,car.rpm,p.garage[p.model].tune.engine):0
+    const flash=visualDt>0&&!replayCut?flameEnergy(pop,car.rpm,stage.online?0:p.garage[p.model].tune.engine):0
     r.draw(visualDt,blur,play?this.replay.time:menu?undefined:stage.elapsed,flash)
     if(page==='photo'){
       const pct=r.lens.settling?r.lens.sampleCount/r.lens.sampleLimit:0
@@ -795,6 +926,10 @@ async function boot(){
     if(import.meta.env.DEV&&new URLSearchParams(location.search).has('test'))
       Object.assign(window,{game})
     await game.start()
+    if(import.meta.env.MODE==='phone'){
+      const {testPhone}=await import('../tools/phone-drive')
+      testPhone(game)
+    }
   }catch(error){
     console.error(error)
     const load=get('load')

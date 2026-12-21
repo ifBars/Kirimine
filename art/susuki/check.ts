@@ -56,7 +56,12 @@ function surface(p:Vector3,s:number){
 const woodland=new Planting(ground,clearance,portalHeight)
 const understory=new Understory(light,ground,surfaces,new Texture(),clearance)
 const stones=scene.children.filter(m=>m instanceof InstancedMesh) as InstancedMesh[]
-assert.equal(stones.length,5)
+// Five matching rock shapes in each of the close and distant batches.
+assert.equal(stones.length,10)
+for(let i=0;i<5;i++){
+  assert.ok(stones[i].geometry.attributes.position.count>stones[i+5].geometry.attributes.position.count)
+  assert.equal(stones[i].material,stones[i+5].material)
+}
 function getRocks(bound:Sphere){
   // Ask the production vegetation updater for the actual nearby rocks,
   // including scuffs, scale and the same per-boulder object transforms.

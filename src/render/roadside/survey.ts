@@ -106,11 +106,11 @@ export function survey(course: Course, excluded: Excluded) {
     }
   }
 
-  site('Kirimine',305,-1)
+  if(course.id==='kirimine')site('Kirimine',305,-1)
   site('Yamaba',2517,-1)
   site('Mirror',3.45,1)
   site('Lantern',17.9,1)
-  site('Bend',24.6,1)
+  site('Bend',course.id==='aoba'?76:24.6,1,course.bends[0].angle>0)
   site('Route',51,1)
   site('Speed',93,1)
   // The gallery has no roadside shoulder. Two taller plain masts bridge
@@ -162,7 +162,7 @@ export function survey(course: Course, excluded: Excluded) {
       for(let j=0;j<6;j++)site('Arrow',b.start+arc*(.155+j*.127),-side,side<0,3)
       for(const t of [-.07,.425,.88])site('Lantern',b.start+arc*t,0,false,8)
     } else {
-      if (b.radius<54 && i%3!==1) {
+      if (b.radius<54 && i%3!==1 || course.id==='aoba'&&arc>300) {
         for(const t of [.29,.49,.69])site('Arrow',b.start+arc*t,-side,side<0,3)
       }
       if (i%4===2)site('Mirror',b.start+arc*.52,0,false,7)
@@ -173,7 +173,7 @@ export function survey(course: Course, excluded: Excluded) {
   for(const s of [119,298,412,767,837,1005,1299,1473,1620,1810,1906,2271,2415,2544,2797,2834,2884]){
     if(!fixtures.some(a=>a.kind==='Lantern'&&Math.abs(a.s-s)<31))site('Lantern',s,0,false,8)
   }
-  const fences=fenceSurvey(course)
+  const fences=course.id==='aoba'?[]:fenceSurvey(course)
   for(const row of fences)fixtures.push(...row)
   return { fixtures, poles, fences }
 }

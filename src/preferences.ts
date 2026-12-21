@@ -1,10 +1,10 @@
 import type {ModelId} from './render/car/model'
 import type {Quality,View} from './render/pass'
 import type {Response} from './sim/types'
-import {validGraphics,qualityLevels,type Graphics} from './render/quality'
+import {validGraphics,qualityLevels,mobile as mobileGraphics,type Graphics} from './render/quality'
 export {qualityNames,qualityLevels} from './render/quality'
 import {events,type EventType} from './sim/stage'
-import {clamp} from './sim/course'
+import {clamp,type CourseId} from './sim/course'
 import {mixLevels,type Levels} from './audio/levels'
 import {weathers,type Weather} from './render/weather'
 import type {SpeedUnit} from './sim/speed'
@@ -16,6 +16,7 @@ export const responses:Response[]=['smooth','road','sport']
 export const responseNames={smooth:'Relaxed',road:'Progressive',sport:'Direct'}
 export const viewNames={chase:'Chase',wide:'Far chase',hood:'Hood',driver:'Driver',nose:'Bumper'}
 export interface Preferences{
+  course:CourseId
   model:ModelId
   paint: Record<ModelId,number>
   garage: Record<ModelId,Setup>
@@ -35,6 +36,7 @@ export interface Preferences{
   ghost:boolean
   blur:boolean
   cap30:boolean
+  adaptive:boolean
   rumble:boolean
   touch:boolean
   hud:boolean
@@ -52,7 +54,16 @@ export function preferences():Preferences{
   }
   const mobile=typeof matchMedia!=='undefined'&&matchMedia('(pointer:coarse)').matches
   const quality:Quality=qualityLevels.includes(stored.quality!)?stored.quality!:mobile?'low':'high'
+  const route=typeof location==='undefined'?'':location.hash.slice(1)
+  const adaptive=quality==='low'&&(stored.adaptive===true||(mobile&&!stored.graphics&&!stored.quality))
+  const graphics=validGraphics(quality,stored.graphics??(adaptive?mobileGraphics:undefined),mobile)
+  // The previous auto preset saved its 50% starting scale, never the live scale.
+  if(adaptive&&graphics.scale===.5){
+    graphics.scale=mobileGraphics.scale
+    if(graphics.aa==='off')graphics.aa=mobileGraphics.aa
+  }
   return {
+    course:route==='aoba'||route==='kirimine'?route:stored.course==='aoba'?'aoba':'kirimine',
     model:stored.model==='tsuru'?'tsuru':'kaido',
     paint:{kaido:paint('kaido',0),tsuru:paint('tsuru',1)},
     garage:{kaido:readSetup(stored.garage?.kaido),tsuru:readSetup(stored.garage?.tsuru)},
@@ -62,7 +73,8 @@ export function preferences():Preferences{
     volume:Number.isFinite(stored.volume)?clamp(stored.volume!):.78,
     muted:stored.muted===true,
     quality,
-    graphics:validGraphics(quality,stored.graphics,mobile),
+    adaptive,
+    graphics,
     event:events.includes(stored.event!)?stored.event!:'attack',
     view:cameras.includes(stored.view!)?stored.view!:'chase',
     framing:framing(stored.framing),

@@ -54,7 +54,6 @@ export class Pass {
   private readonly mirrors:Mirrors
   private roadMirrors!:Awaited<ReturnType<typeof buildRoadside>>
   private recapture=true
-  readonly course=new Course()
   readonly sky
   readonly ranges
   readonly camera=new PerspectiveCamera(53,16/9,.072,4700)
@@ -121,7 +120,7 @@ export class Pass {
   private rollCam=new TrackingCamera()
   private rolling=false
   private t=0
-  constructor(readonly canvas:HTMLCanvasElement){
+  constructor(readonly canvas:HTMLCanvasElement,readonly course=new Course()){
     this.renderer=new WebGLRenderer({
       canvas,alpha:false,antialias:false,powerPreference:'high-performance',stencil:false,
       preserveDrawingBuffer:false,
@@ -273,7 +272,8 @@ export class Pass {
       this.road.uniform.rivalPos.value.set(999,999,999)
       return
     }
-    rival.pose(this.course,other,dt,ghost?undefined:other as Vehicle,brake)
+    rival.pose(this.course,other,dt,ghost?undefined:other as Vehicle,brake,false,this.speedUnit,undefined,0,
+      !this.lens.photo&&d>(this.profile.distantDetail?27:12))
     if(ghost)rival.ghost(.22*coverage)
     else {
       rival.fade(coverage)
@@ -287,7 +287,13 @@ export class Pass {
       u.uRivalBrake.value=brake
     }
   }
-  resize(){
+  get scale(){return this.profile.scale}
+  rescale(scale:number){
+    if(scale===this.profile.scale)return
+    this.profile.scale=scale
+    this.resize(true)
+  }
+  resize(scaleOnly=false){
     const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight)
     const caps=this.renderer.capabilities
     // Preserve a useful still image even on a low-resolution racing preset.
@@ -297,6 +303,7 @@ export class Pass {
     this.camera.aspect=w/h
     this.camera.updateProjectionMatrix()
     this.lens.resize(dims.width,dims.height,this.profile)
+    if(scaleOnly)return
     const shadowSize=this.profile.shadows?Math.min(caps.maxTextureSize,shadowSizes[this.profile.light]):2
     if(this.light.map.width!==shadowSize){
       this.light.map.setSize(shadowSize,shadowSize)
@@ -315,7 +322,8 @@ export class Pass {
     const cam=this.camera,player=this.player
     this.light.uniforms.uInspection.value.set(0,-999,0)
     if(cam.view?.enabled)cam.clearViewOffset()
-    player.pose(this.course,car,dt,car,brake,mode==='driver',this.speedUnit,power,this.fx.windshieldMist)
+    const compact=!this.profile.distantDetail&&!this.lens.photo&&!this.pointers.yaw&&(mode==='chase'||mode==='wide')
+    player.pose(this.course,car,dt,car,brake,mode==='driver',this.speedUnit,power,this.fx.windshieldMist,compact)
     const body=player.root
     this.light.setCar(body,brake)
     const reset=snap||this.lastMode!==mode

@@ -1236,7 +1236,7 @@ function driveline(
 // ---------------------------------------------------------------------------------------------
 // Road frame, barriers and ends
 
-function advanceOnRoad(car: Vehicle, road: RoadSample, h: number): void {
+export function advanceOnRoad(car: Vehicle, road: RoadSample, h: number): void {
   const cy = Math.cos(car.yaw)
   const sy = Math.sin(car.yaw)
   const vt = car.forward * cy - car.side * sy

@@ -2,9 +2,10 @@ import {workshopLayout} from './workshop'
 import {logo,svg,type Icon} from './icons'
 import {channelKeys,channels} from '../audio/levels'
 import {features,featureNames} from '../render/quality'
+import {Course,courses,type CourseId} from '../sim/course'
 
 export const get=<T extends HTMLElement=HTMLElement>(name:string)=>document.getElementById(name)! as T
-export type Page='home'|'race'|'controls'|'settings'|'pause'|'result'|'garage'|'photo'|'replay'
+export type Page='home'|'race'|'controls'|'settings'|'pause'|'result'|'garage'|'photo'|'replay'|'maps'|'online'
 export const settingTabs=['driving','cameraView','graphics','sound'] as const
 export type SettingTab=typeof settingTabs[number]
 const tabNames:Record<SettingTab,string>={driving:'Driving',cameraView:'Camera',graphics:'Graphics',sound:'Sound'}
@@ -32,7 +33,25 @@ const guide=[
 const help=guide.map(([description,one,two,pad,touch])=>`<div><span>${description}</span>
   <span class="key-guide">${one.split(' ').map(k=>'<kbd>'+k+'</kbd>').join('')}${two?' <i>or</i> '+two.split(' ').map(k=>'<kbd>'+k+'</kbd>').join(''):''}</span>
   <b class="pad-guide">${pad}</b><b class="touch-guide">${touch}</b></div>`).join('')
-export function layout(){
+function mapChoice(track:Course,selected:CourseId){
+  const easy=track.id==='aoba'
+  const trace=[]
+  for(let s=0;s<=track.length;s+=5){
+    const p=track.sample(s)
+    trace.push(Math.round(-p.z)+','+Math.round(-p.x))
+  }
+  return `<button class="mapChoice" data-do="${track.id}" aria-pressed="${selected===track.id}">
+    <svg aria-hidden="true" viewBox="-50 -610 1070 760">
+      <polyline points="${trace.join(' ')}" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="21"/>
+      <circle r="40" fill="var(--red)"/><circle cx="${-track.sample(track.length).z}" cy="${-track.sample(track.length).x}" r="36" fill="white"/>
+    </svg>
+    <span><small>${easy?'Beginner':'Expert'}　·　${track.bends.length} bends</small>
+      <strong>${courses[track.id]}</strong>
+      ${easy?'Long sweepers and gentle slopes':'Steep descent with four hairpins'}
+      <small>${(track.length/1000).toFixed(2)} km　/　${Math.round(track.drop)} m drop</small>
+    </span>${svg(selected===track.id?'check':'right')}</button>`
+}
+export function layout(course:Course){
   get('screen').innerHTML=`
     <section id="home" class="page" hidden>
       <div class="shade"></div>
@@ -41,24 +60,53 @@ export function layout(){
         ${tool('weather','cloud','Change weather','<span>Clear</span>')}
         <span class="divider"></span>
         ${tool('audio','sound','Mute sound') }
+        ${tool('controls','gamepad','Controls (C)')}
         ${tool('settings','settings','Settings') }
         ${tool('fullscreen','screen','Fullscreen') }
       </div>
       <div class="brand">
         <h1>${logo}</h1>
-        <div class="subtitle"><i></i><span>Kirimine Pass</span><i></i></div>
+        <div class="subtitle"><i></i><span>${courses[course.id]}</span><i></i></div>
       </div>
       <div class="start">
-        <div id="descent" class="info">${svg('route')}<strong>Downhill</strong><i></i><span id="length"></span><i></i>${svg('drop')}<span id="drop"></span></div>
+        <div id="descent" class="info">${svg('route')}<strong>${course.id==='aoba'?'Beginner':'Downhill'}</strong><i></i><span id="length"></span><i></i>${svg('drop')}<span id="drop"></span></div>
         <div id="practiceSelect" class="info" hidden>${svg('drift')}<strong id="turnName"></strong>${pair('turn','hairpin')}</div>
         <div class="picker"><button id="event" data-do="event+"></button>${pair('event','event')}</div>
         ${submit('drive','Start run')}
         <div class="subnav">
+          <button data-do="maps">${svg('map')}Maps</button>
           <button data-do="garage">${svg('car')}Garage</button>
-          <button data-do="controls">${svg('key')}Controls</button>
+          <button data-do="online">${svg('drivers')}Multiplayer</button>
         </div>
       </div>
       <button class="signature" data-do="garage"><span id="modelSwatch"></span><strong id="model"></strong>${svg('right')}</button>
+    </section>
+    <section id="maps" class="page panel" hidden>
+      ${back()}
+      <div class="sheet"><h2>Choose a route</h2>
+        ${(['aoba','kirimine'] as const).map(id=>mapChoice(course.id===id?course:new Course(id),course.id)).join('')}
+      </div>
+    </section>
+    <section id="online" class="page panel" hidden>
+      ${back()}
+      <div class="sheet">
+        <small>${courses[course.id]}　/　2 drivers</small>
+        <h2>Private duel</h2>
+        <div id="roomSetup">
+          ${submit('create','Create room',false)}
+          <div class="join">
+            <input type="text" id="roomCode" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="6" placeholder="Room code" aria-label="Room code">
+            <button data-do="join">Join ${svg('right')}</button>
+          </div>
+          <details id="serverDetails"><summary>Race server</summary>
+            <input id="serverURL" type="url" aria-label="Race server" placeholder="wss://your-host/race" autocapitalize="none" spellcheck="false">
+            <p>Use the same server as your friend. Hosting locally? Run <code>bun run multiplayer</code> on the host PC.</p>
+          </details>
+        </div>
+        <div id="roomWaiting" hidden><small>Room code</small><strong id="invite"></strong></div>
+        <p id="roomStatus" role="status"></p>
+        <p>Stock cars, no contact. The host drives the Kaido and sets the weather. The guest drives the Tsuru. The countdown starts when both drivers join.</p>
+      </div>
     </section>
     <section id="race" class="page" hidden>
       <div id="telemetry">
@@ -140,6 +188,7 @@ export function layout(){
         </div>
         <div id="graphics" role="tabpanel" aria-labelledby="tab-graphics" hidden>
         <div class="setting-list">
+          <button data-do="mobile">Use Mobile preset<strong>Auto scale</strong>${svg('right')}</button>
           <button data-do="lite">Use Lite preset<strong>Low power</strong>${svg('right')}</button>
           <div>Preset<strong id="preset"></strong>${pair('quality','preset')}</div>
           <div>Render scale<strong id="scale"></strong>${pair('scale','render scale')}</div>
@@ -165,17 +214,17 @@ export function layout(){
         <div class="guides"><button data-do="guide0">Keyboard</button><button data-do="guide1">Gamepad</button><button data-do="guide2">Touch</button></div>
         <div id="guide">${help}</div>
         <p class="tip"><b>Drift entry</b> Brake before the bend, turn in and tap the handbrake. Add throttle to deepen the slide. Centre the steering to exit, or hold opposite lock to link turns.</p>
-        <p class="tip"><b>Hairpin practice</b> Choose it in the event list or press T from the main menu. R restarts the turn. N selects the next one. U switches mph and km/h.</p>
+        <p class="tip"><b>Corner practice</b> Choose it in the event list or press T from the main menu. R restarts the turn. N selects the next one. U switches mph and km/h.</p>
         <p class="tip">Link opposite slides for a multiplier. Drive straight for 1.25 s to bank your chain. A hard hit loses it.</p>
       </div>
     </section>
     <section id="pause" class="page panel" hidden>
       <div class="sheet compact">
-        <small>Kirimine Pass</small>
-        <h2>Paused</h2>
+        <small id="pauseRoute">${courses[course.id]}</small>
+        <h2 id="pauseTitle">Paused</h2>
         ${submit('resume','Resume')}
         ${menu('restart','Restart run','restart')}
-        ${menu('nextTurn','Next hairpin','right','N')}
+        ${menu('nextTurn',course.id==='aoba'?'Next bend':'Next hairpin','right','N')}
         ${menu('photo','Photo mode','camera','P')}
         ${menu('fullscreen','Fullscreen','screen','F')}
         ${menu('controls','Controls','key')}
@@ -190,7 +239,7 @@ export function layout(){
         <div id="times">${stat('Time','finalTime')}${stat('Drift points','finalPoints')}</div>
         <div id="summary"></div>
         ${submit('restart','Run again')}
-        ${menu('nextTurn','Next hairpin','right','N')}
+        ${menu('nextTurn',course.id==='aoba'?'Next bend':'Next hairpin','right','N')}
         ${menu('replay','Replay','play')}
         ${menu('home','Main menu','left')}
       </div>

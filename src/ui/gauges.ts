@@ -163,7 +163,7 @@ export class Gauges {
     const inside=turn&&car.s>=turn.start
     const next=turn?(inside?turn.end:turn.start)-car.s:finish-car.s
     const arrow=turn?(turn.angle>0?'R':'L'):'FINISH'
-    const name=turn?arrow+(Math.abs(turn.angle)>2?'  HAIRPIN':'  '+Math.round(Math.abs(turn.angle)*180/pi)+'°'):arrow
+    const name=turn?arrow+(Math.abs(turn.angle)>2?(turn.radius<40?'  HAIRPIN':'  SWEEP'):'  '+Math.round(Math.abs(turn.angle)*180/pi)+'°'):arrow
     label(g,name+'   ·   '+(inside?'EXIT  ':'')+Math.round(next)+' m',0,53,14,white,false,660)
     g.restore()
   }

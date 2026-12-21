@@ -1,5 +1,5 @@
 import {eventName, isDuel, type Stage} from '../sim/stage'
-import {clamp, type Course} from '../sim/course'
+import {clamp,courses, type Course} from '../sim/course'
 import {RUN_RULES} from '../sim/run'
 import {finishes,models} from '../render/car/model'
 import {qualityNames,viewNames,responseNames,type Preferences} from '../preferences'
@@ -13,7 +13,7 @@ import {formatSpeed} from '../sim/speed'
 import {Workshop} from './workshop'
 import {isStockTune} from '../sim/tuning'
 import {drivingCue,hairpins,practiceTurn,type Practice} from '../sim/practice'
-import {aaName,customised,effects,features,isLite,lite,probeRes,shadowSizes} from '../render/quality'
+import {aaName,customised,effects,features,isLite,lite,mobile,probeRes,shadowSizes,type Graphics} from '../render/quality'
 
 const write=(id:string,value:string)=>{
   const el=get(id)
@@ -34,7 +34,9 @@ export class Hud {
   private lastCountdown=-1
   private visible:Page='home'
   constructor(readonly course:Course,readonly pref:Preferences) {
-    layout()
+    layout(course)
+    document.title='Tōge · '+courses[course.id]
+    get('world').setAttribute('aria-label',courses[course.id]+' driving game')
     this.workshop=new Workshop(pref)
     this.workshop.open('paintwork',false)
     this.gauges=new Gauges(course)
@@ -131,15 +133,16 @@ export class Hud {
     }
     const g=p.graphics
     const simple=isLite(g)
-    const custom=simple?g.scale!==lite.scale:customised(p.quality,g)
-    write('preset',(simple?'Lite':qualityNames[p.quality])+(custom?'  •  Custom':''))
+    const custom=p.adaptive?(Object.keys(g) as (keyof Graphics)[]).some(k=>g[k]!==mobile[k]):
+      simple?g.scale!==lite.scale:customised(p.quality,g)
+    write('preset',(p.adaptive?'Mobile':simple?'Lite':qualityNames[p.quality])+(custom?'  •  Custom':''))
     for(const k of features)for(const b of all(k))b.setAttribute('aria-checked',String(g[k]))
-    write('scale',Math.round(g.scale*100)+'%')
+    write('scale',p.adaptive?'Auto':Math.round(g.scale*100)+'%')
     write('aa',aaName[g.aa])
     for(const k of ['light','reflections','vegetation','ambient','relief','clouds'] as const)
       write(k,g[k]==='low'?(k==='ambient'||k==='relief'?'Off':k==='clouds'?'Layered':effects.low):effects[g[k]])
     const canvas=get<HTMLCanvasElement>('world')
-    write('pixels',[canvas.width+' × '+canvas.height,g.shadows?shadowSizes[g.light]+' px shadows':'Shadows off',
+    write('pixels',[canvas.width+' × '+canvas.height,g.shadows?shadowSizes[g.light]+' px shadows':'Baked forest shadows',
       g.liveReflections?probeRes[g.reflections]+' px reflections':'Static reflections'].join('   ·   '))
     write('view',viewNames[p.view])
     const inside=p.view==='driver'
@@ -161,7 +164,8 @@ export class Hud {
     get('descent').hidden=training
     get('practiceSelect').hidden=!training
     for(const b of all('nextTurn'))b.hidden=!training
-    for(const b of all('recover'))b.title=b.ariaLabel=training?'Restart hairpin (R)':'Return to road (+3 s)'
+    const valley=this.course.id==='aoba'
+    for(const b of all('recover'))b.title=b.ariaLabel=training?'Restart bend (R)':'Return to road (+3 s)'
     const turn=practiceTurn(this.course,p.hairpin)
     write('turnName',this.turnName(turn))
     for(const opt of ['ghost','blur','cap30','hud','touch','rumble'] as const)
@@ -173,8 +177,8 @@ export class Hud {
     write('carIndex',p.model==='kaido'?'01 / 02':'02 / 02')
     write('paintName',finish.name)
     finishes.forEach((_,i)=>all('paint'+i).forEach(b=>b.setAttribute('aria-pressed',String(i===p.paint[p.model]))))
-    write('raceEvent',training?'Hairpin '+(p.hairpin+1)+' / '+hairpins:eventName[p.event])
-    get('event').innerHTML=svg(p.event==='attack'?'watch':p.event==='drift'||training?'drift':'flag')+eventName[p.event]
+    write('raceEvent',get('screen').classList.contains('duel')?'Private duel':training?(valley?'Bend ':'Hairpin ')+(p.hairpin+1)+' / '+hairpins:eventName[p.event])
+    get('event').innerHTML=svg(p.event==='attack'?'watch':p.event==='drift'||training?'drift':'flag')+(valley&&training?'Bend practice':eventName[p.event])
     get('telemetry').hidden=!p.hud
   }
   private turnName(turn:Practice){
@@ -187,7 +191,13 @@ export class Hud {
     const hand=touch?'Drift':pad?'A':'Space'
     const key=touch||pad?direction:turn.direction>0?'D':'A'
     const gas=touch?'gas':pad?'RT':'W'
-    const caption={
+    const caption=this.course.id==='aoba'?{
+      approach:'Ease into the '+direction+'　·　'+Math.max(1,Math.round(turn.entry-c.s))+' m',
+      turn:'Turn '+direction+' gently',
+      hold:'Feather '+gas+'　·　small corrections',
+      release:'Straighten up',
+      exit:'Power out',
+    }[cue]:{
       approach:'Hold '+gas+'　·　'+direction+' in '+Math.max(1,Math.round(turn.entry-c.s))+' m',
       turn:(touch||pad?'Steer '+key:'Hold '+key)+' + tap '+hand,
       hold:'Hold '+gas+' + '+key,
@@ -227,7 +237,7 @@ export class Hud {
     }
     if(!p.hud)return
     let rival=stage.other?.s
-    if(p.ghost&&stage.event==='attack')rival=run.ghostAt(run.seconds)?.s
+    if(!stage.other&&p.ghost&&stage.event==='attack')rival=run.ghostAt(run.seconds)?.s
     get('coach').hidden=grid||!stage.practice
     if(stage.practice&&!grid)this.coach(stage.practice,stage,usingPad)
     this.gauges.draw(car,rival,p.speedUnit,stage.practice?.finish)
@@ -266,13 +276,24 @@ export class Hud {
   results(stage:Stage){
     const r=stage.run,duel=isDuel(stage.event)
     const badge=stage.modified?'　/　Modified':''
-    write('resultEvent',eventName[stage.event]+'　/　Kirimine Pass'+badge)
+    write('resultEvent',eventName[stage.event]+'　/　'+courses[this.course.id]+badge)
     write('verdict',duel?(stage.ahead?'Victory':'Second place'):stage.event==='drift'&&r.newBestScore?'New high score':r.newBestTime?'Personal best':'Run complete')
     write('finalTime',clock(r.seconds))
     write('finalPoints',score(r.score))
     get('finalTime').classList.toggle('best',r.newBestTime)
     get('finalPoints').classList.toggle('best',r.newBestScore)
     const stat=(name:string,val:string)=>'<p>'+name+'<b>'+val+'</b></p>'
+    if(stage.online){
+      const gap=r.seconds-stage.otherTime
+      write('resultEvent','Private duel　/　'+courses[this.course.id])
+      write('verdict',stage.otherTime?(Math.abs(gap)<.0005?'Tie':gap<0?'Victory':'Second place'):'Finished')
+      get('finalTime').classList.remove('best')
+      get('finalPoints').classList.remove('best')
+      get('summary').innerHTML=stat('Rival',stage.otherTime?clock(stage.otherTime):'Still racing')+
+        (stage.otherTime?stat('Gap',delta(gap)+' s'):'')+stat('Top speed',formatSpeed(stage.peakSpeed,this.pref.speedUnit))+
+        stat('Recovery penalties','+'+(r.penalties*3)+' s')
+      return
+    }
     if(stage.practice){
       const turn=stage.practice,unit=this.pref.speedUnit
       write('resultEvent','Practice　/　'+this.turnName(turn)+badge)

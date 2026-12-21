@@ -33,6 +33,7 @@ export class Input {
     window.addEventListener('keydown',e=>{
       if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return
       if(e.code==='Tab')return
+      if(e.target instanceof HTMLInputElement&&e.target.type!=='range'&&e.code!=='Escape')return
       if(e.target instanceof HTMLInputElement && /^(Arrow|Home|End|Page|Digit|Numpad)/.test(e.code))return
       if((e.code==='Space'||e.code==='Enter') && e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible'))return
       if(e.code in drivingKeys||e.code==='Enter'||e.code==='Escape')e.preventDefault()

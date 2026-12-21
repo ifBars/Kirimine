@@ -1,9 +1,10 @@
-import { BufferGeometry, Float32BufferAttribute, Mesh, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, FrontSide, Mesh, Vector3 } from 'three'
 import type { Course } from '../../sim/course'
 import type { LightRig } from '../light'
 import { conductors, lineSpan, type Site } from './survey'
 
 const vertex=/* glsl */ `
+  uniform float uWirePixel;
   varying vec3 vP, vN, vC;
   varying vec2 vUv;
   void main(){
@@ -11,8 +12,20 @@ const vertex=/* glsl */ `
     vP=p.xyz;
     vN=normal;
     float width=length(p.xyz-cameraPosition)*.000385;
-    p.xyz+=normal*clamp(width-uv.x,0.,.049);
-    vUv=vec2(min(1.,uv.x/max(.0001,width)),0.);
+    float radius=uv.x+clamp(width-uv.x,0.,.049);
+    float coverage=1.;
+    #ifdef POWER_LINES
+      // A conductor narrower than a pixel can disappear for several
+      // metres between samples. Spread its opacity over a continuous
+      // projected tube, leaving the physical and shadow meshes alone.
+      float depth=-(viewMatrix*p).z;
+      float pixels=depth*uWirePixel/projectionMatrix[1][1];
+      float projected=max(radius,min(.24,pixels*1.43));
+      coverage=radius/projected;
+      radius=projected;
+    #endif
+    p.xyz+=normal*(radius-uv.x);
+    vUv=vec2(min(1.,uv.x/max(.0001,width)),coverage);
     vC=color;
     gl_Position=projectionMatrix*viewMatrix*p;
   }
@@ -28,7 +41,7 @@ const fragment=/* glsl */ `
     float spec=pow(max(0.,dot(n,normalize(uSun+V))),24.+41.*film);
     vec3 col=vC*(1.-.18*film)*(skyLight(n)*.84+uSunlight*sun)+uSunlight*(.037+.061*film)*spec;
     col+=uSky*.028*film*smoothstep(-.15,.79,reflect(-V,n).y);
-    gl_FragColor=vec4(atmos(mix(col,uHaze,.31*(1.-vUv.x)),vP),1.);
+    gl_FragColor=vec4(atmos(mix(col,uHaze,.31*(1.-vUv.x)),vP),vUv.y);
   }
 `
 
@@ -84,6 +97,10 @@ export const lineMaterial=(rig:LightRig)=>rig.world(fragment,{},vertex)
 
 export function buildWires(rig: LightRig,course: Course,poles: Site[],spacing: number){
   const material=lineMaterial(rig)
+  material.defines.POWER_LINES=1
+  material.side=FrontSide
+  material.transparent=true
+  material.depthWrite=false
   const bySector=new Map<number,Loom>()
   for(let i=1;i<poles.length;i++){
     const a=poles[i-1],b=poles[i]

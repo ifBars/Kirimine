@@ -296,13 +296,16 @@ function sectors(parent:Group,g:Batch,strip:BufferGeometry,k:number,material:Mes
       for(let i=start;i<=end;i++)bounds.expandByPoint(v.fromBufferAttribute(pos,j*(width+1)+i))
       if(j<endRow)indices.push(...g.indices.slice(6*(j*width+start),6*(j*width+end)))
     }
-    // Keep the summit silhouette and normals, but span three rows per quad.
+    // Keep full silhouette density. Coarsen the buried slopes first.
     const full=indices.length
     for(let j=0;j<endRow;j+=3){
       const stride=Math.min(3,endRow-j)*(width+1)
-      for(let i=start;i<end;i++){
+      for(let i=start;i<end;i+=2){
         const a=j*(width+1)+i,d=a+stride
-        indices.push(a,d+1,a+1,a,d,d+1)
+        const step=Math.min(2,end-i)
+        if(!j&&step===2)indices.push(a,d+2,a+1,a+1,d+2,a+2)
+        else indices.push(a,d+step,a+step)
+        indices.push(a,d,d+step)
       }
     }
     geo.setIndex(indices)

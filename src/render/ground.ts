@@ -85,6 +85,25 @@ const CELL=1.8, TILE=32
 const NX=16*TILE, NZ=21*TILE, ORIGIN_X=-184, ORIGIN_Z=-1016
 const gridX=(x:number)=>(x-ORIGIN_X)/CELL
 const gridZ=(z:number)=>(z-ORIGIN_Z)/CELL
+// A distant tile still meets every vertex along its four borders. The
+// interior fans span four cells and share the original positions/normals.
+function coarseTerrain(){
+  const indices:number[]=[]
+  const stride=TILE+1
+  for(let z=0;z<TILE;z+=4)for(let x=0;x<TILE;x+=4){
+    const a=z*stride+x,m=a+2*stride+2
+    const edge=(start:number,dir:number,border:boolean)=>{
+      const step=border?1:4
+      for(let i=0;i<4;i+=step)indices.push(m,start+(i+step)*dir,start+i*dir)
+    }
+    edge(a,1,z===0)
+    edge(a+4,stride,x===TILE-4)
+    edge(a+4+4*stride,-1,z===TILE-4)
+    edge(a+4*stride,-stride,x===0)
+  }
+  return indices
+}
+const coarse=coarseTerrain()
 export class Ground {
   private heights=new Float32Array((NX+1)*(NZ+1))
   private nearest=new Int32Array(this.heights.length).fill(-1)
@@ -95,11 +114,25 @@ export class Ground {
   private chunks:Mesh[]=[]
   private hidden:Mesh[]=[]
   private road:Mesh[]=[]
+  private roadGrid?:MapGrid<Mesh>
+  private maxRadius=0
+  private visibleRoad:Mesh[]=[]
   private resident=new Set<Mesh>()
-  register(mesh:Mesh,road=false){
+  register(mesh:Mesh,road=false,far?:number[]){
     mesh.geometry.computeBoundingBox()
     this.chunks.push(mesh)
-    if(road)this.road.push(mesh)
+    if(road){
+      this.road.push(mesh)
+      this.maxRadius=Math.max(this.maxRadius,mesh.geometry.boundingSphere!.radius)
+      this.roadGrid=undefined
+      mesh.visible=false
+      if(far?.length){
+        const geo=mesh.geometry,indices=geo.index!
+        geo.userData.full=indices.count
+        geo.setIndex([...indices.array,...far])
+        geo.setDrawRange(0,indices.count)
+      }
+    }
     mesh.onAfterRender=()=>{this.resident.add(mesh)}
   }
   // Only the main camera may use its terrain occluders. Restore the
@@ -300,8 +333,12 @@ export class Ground {
       const g=new Batch(),c=new Color()
       const stride=1
       const dim=TILE/stride
+      // A simplified grade must never cross an adjacent lane or fill the
+      // drainage channel on a distant switchback. Preserve the road cut.
+      let roadCut=false
       for(let j=0;j<=TILE;j+=stride)for(let i=0;i<=TILE;i+=stride){
         const k=(tj+j)*(NX+1)+ti+i
+        if(this.distance[k]<10)roadCut=true
         const x=ORIGIN_X+(ti+i)*CELL,z=ORIGIN_Z+(tj+j)*CELL
         const y=this.heights[k]
         c.setScalar(.78+.21*noise(x*.18,z*.18)+.14*noise(x*.4,z*.4))
@@ -310,6 +347,8 @@ export class Ground {
         if(i&&j)g.quad(n-dim-2,n-dim-1,n,n-1,true)
       }
       const mesh=g.add(this.group,mat,1)
+      if(!roadCut)mesh.geometry.setIndex(g.indices.concat(coarse))
+      mesh.geometry.setDrawRange(0,g.indices.length)
       mesh.visible=false
       this.register(mesh)
     }
@@ -320,9 +359,22 @@ export class Ground {
     // Keep nearby switchbacks warm. Release only the GPU buffers for
     // distant, independently owned chunks. Three can upload them again
     // from the CPU arrays on a restart or replay seek.
-    for(const m of this.road){
+    this.roadGrid??=new MapGrid(this.road,m=>m.geometry.boundingSphere!.center,100)
+    for(const m of this.visibleRoad)m.visible=false
+    this.visibleRoad.length=0
+    const candidates=compact?this.roadGrid.nearby(camera,410+this.maxRadius):this.road
+    for(const m of candidates){
       const s=m.geometry.boundingSphere!
-      m.visible=!compact||camera.distanceToSquared(s.center)<(410+s.radius)**2
+      const d2=camera.distanceToSquared(s.center)
+      if(compact&&d2>(410+s.radius)**2)continue
+      const full=m.geometry.userData.full
+      if(full){
+        const limit=(compact?72:160)+s.radius
+        const distant=d2>(limit+(m.geometry.drawRange.start?0:9))**2
+        m.geometry.setDrawRange(distant?full:0,distant?m.geometry.index!.count-full:full)
+      }
+      m.visible=true
+      this.visibleRoad.push(m)
     }
     if(compact){
       let budget=4
@@ -336,8 +388,13 @@ export class Ground {
     }
     for(const m of this.active)m.visible=false
     this.active.length=0
-    for(const m of this.tiles.nearby(camera,410)){
-      if(camera.distanceToSquared(m.geometry.boundingSphere!.center)>=410**2)continue
+    const range=410
+    for(const m of this.tiles.nearby(camera,range)){
+      const d2=camera.distanceToSquared(m.geometry.boundingSphere!.center)
+      if(d2>=range*range)continue
+      const full=TILE*TILE*6
+      if(compact&&m.geometry.index!.count>full&&d2>(m.geometry.drawRange.start?175:188)**2)m.geometry.setDrawRange(full,coarse.length)
+      else m.geometry.setDrawRange(0,full)
       m.visible=true
       this.active.push(m)
     }

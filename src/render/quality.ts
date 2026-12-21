@@ -34,6 +34,57 @@ export const presets:Record<Quality,Graphics>={
 }
 export const lite:Graphics={...presets.low,scale:.5,shadows:false,liveReflections:false,liveMirrors:false,
   distantDetail:false,groundCover:false,particles:false,bloom:false}
+export const mobile:Graphics={...lite,scale:.65,aa:'taa',groundCover:true,bloom:true,particles:true}
+// Sample presented draw intervals, including skipped refreshes. Keep a
+// short response to persistent misses but make upgrades earn headroom.
+// Do not save a temporary scale as a preference.
+const scales=[.5,.55,.6,.65,.7,.75]
+export class AutoScale {
+  private last=0
+  private elapsed=0
+  private frames=0
+  private late=0
+  private stable=0
+  private hold=0
+  reset(){
+    this.last=this.frames=this.late=this.elapsed=this.stable=this.hold=0
+  }
+  sample(now:number,scale:number,capped:boolean){
+    // A capped refresh interval gives no evidence of additional GPU
+    // headroom. Start conservatively and stay below the costly high tiers.
+    if(capped&&scale>.6){this.reset();return .55}
+    const dt=now-this.last
+    if(!this.last||dt>500||dt<=0){
+      this.reset()
+      this.last=now
+      return scale
+    }
+    this.last=now
+    this.elapsed+=dt
+    this.frames++
+    if(dt>41)this.late++
+    const overload=this.elapsed>=375&&this.late>=5&&this.late>this.frames*.6
+    if(this.elapsed<1500&&!overload)return scale
+    const fps=1000*this.frames/this.elapsed
+    const missed=this.late/this.frames
+    const index=scales.indexOf(scale)
+    let target=index
+    this.hold=Math.max(0,this.hold-this.elapsed)
+    if(fps<28.8||missed>.14&&fps<34){
+      // Estimate a safe pixel count directly after a large GPU slowdown
+      // rather than reallocating a framebuffer on each intermediate step.
+      const safe=scale*Math.sqrt(fps/(overload?40:34))
+      do{target--}while(target>0&&scales[target]>safe+.01)
+      this.stable=0
+      this.hold=18000
+    }else if(!this.hold&&fps>=(capped?29.7:index<2?45:53)&&missed<.025){
+      this.stable+=this.elapsed
+      if(this.stable>=(capped?15000:7500)){target++;this.stable=0}
+    }else this.stable=0
+    this.frames=this.late=this.elapsed=0
+    return scales[Math.max(0,Math.min(capped?scales.indexOf(.6):scales.length-1,target))]
+  }
+}
 export const isLite=(g:Graphics)=>features.every(k=>!g[k])&&g.aa==='off'&&g.light==='low'&&
   g.reflections==='low'&&g.vegetation==='low'&&g.ambient==='low'&&g.clouds==='low'&&g.relief==='low'
 export const shadowSizes={low:1536,auto:3072,high:4096,ultra:5120}

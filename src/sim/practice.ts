@@ -11,10 +11,11 @@ const sections = [
   { bend:5,  approach:10, turn:6.5, release:20, lane:.3 },
 ]
 export const hairpins=sections.length
+const valleySections=[0,1,6,4].map(bend=>({bend,approach:35,turn:0,release:9,lane:0}))
 
 export function practiceTurn(course:Course,index:number) {
   const number=((index%hairpins)+hairpins)%hairpins
-  const plan=sections[number]
+  const plan=(course.id==='aoba'?valleySections:sections)[number]
   const {start,end,angle}=course.bends[plan.bend]
   const direction=Math.sign(angle)
   const grid=start-plan.approach

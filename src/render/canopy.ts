@@ -2,7 +2,7 @@ import {
   BufferGeometry, Color, DepthTexture, DoubleSide, DynamicDrawUsage, GLSL3,
   InstancedBufferAttribute, InstancedMesh, LinearMipmapLinearFilter,
   Matrix4, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial,
-  Texture, UnsignedShortType, WebGLRenderer, WebGLRenderTarget, Vector3,
+  Texture, UnsignedShortType, WebGLRenderer, WebGLRenderTarget, Vector3, LessEqualCompare, LinearFilter, RedFormat,
 } from 'three'
 import {common,type LightRig} from './light'
 import {vec} from './geometry'
@@ -127,10 +127,12 @@ const treeVertex=/* glsl */ `
     vec3 size=boxSize(treeKind);
     vec3 base=instanceMatrix[3].xyz;
     vLod.xy=vec2(length(uLodEye-(base+vec3(0.,6.,0.))),treePhase(base));
+    #ifndef FOREST_DEPTH
     if(vLod.x<=uLodWindow.x||vLod.x>=uLodWindow.z){
       gl_Position=vec4(2.,0.,0.,1.);
       return;
     }
+    #endif
     vec3 pivot=base+instanceMatrix[1].xyz*center.y;
     // Reuse one instance list in the main view and the reflection faces.
     // Reject an enclosing sphere before doing the three projections.
@@ -143,7 +145,11 @@ const treeVertex=/* glsl */ `
       gl_Position=vec4(2.,0.,0.,1.);
       return;
     }
-    vec3 toEye=(cameraPosition-pivot)*mat3(instanceMatrix)/(scale*scale);
+    #ifdef FOREST_DEPTH
+      vec3 toEye=normalize(vec3(.59,.44,-.79))*mat3(instanceMatrix)/(scale*scale)*1.e5;
+    #else
+      vec3 toEye=(cameraPosition-pivot)*mat3(instanceMatrix)/(scale*scale);
+    #endif
     vec3 dir=normalize(toEye);
     // Project onto the positive face of the L1 sphere. Its XY triangle
     // determines the three neighbours. Reapply the signs at the end.
@@ -202,8 +208,10 @@ const treeVertex=/* glsl */ `
     vInfo=vec4(instanceMatrix[0].xz/scale.x,scale.y/scale.x,coarse);
     vFace=mat3(instanceMatrix)*ray*size.z;
     vP=pivot+mat3(instanceMatrix)*p;
-    vC=instanceColor;
-    vP.xz+=crownBend(vP,vP.y-base.y);
+    #ifndef FOREST_DEPTH
+      vC=instanceColor;
+      vP.xz+=crownBend(vP,vP.y-base.y);
+    #endif
     gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
   }
 `
@@ -253,7 +261,9 @@ const treeFragment=/* glsl */ `
     vec4 ga=gradients(vFirst.xy),gb=gradients(vSecond.xy),gc=gradients(vThird.xy);
     float screen=treeRank(vLod.y);
     float fade=smoothstep(uLodWindow.x,uLodWindow.y,vLod.x)*(1.-smoothstep(uLodWindow.z*.85,uLodWindow.z,vLod.x));
-    if(fade<=screen)discard;
+    #ifndef FOREST_DEPTH
+      if(fade<=screen)discard;
+    #endif
     // At probe resolution a single texel often spans several branches.
     // Fade the second depth lookup once it falls below that footprint.
     vec4 footprint=abs(ga)*vWeights.x+abs(gb)*vWeights.y+abs(gc)*vWeights.z;
@@ -274,10 +284,16 @@ const treeFragment=/* glsl */ `
     vec3 orig=shape.xyz*2.-1.;
     vec3 n=normalize(vec3(dot(orig.xz,vec2(vInfo.x,-vInfo.y)),orig.y*vInfo.z,dot(orig.xz,vInfo.yx)));
     vec3 P=vP+vFace*clamp(shape.a+vLod.z,-.48,.48);
-    #ifndef REFLECTION
+    // On tile GPUs let the depth unit reject covered forest fragments
+    // before sampling three atlas views. Retain per-pixel relief for
+    // shading and the full depth reconstruction for the forest bake.
+    #if !defined(REFLECTION) && (!defined(COMPACT) || defined(FOREST_DEPTH))
       vec4 clip=projectionMatrix*viewMatrix*vec4(P,1.);
       gl_FragDepth=clip.z/clip.w*.5+.5;
     #endif
+    #ifdef FOREST_DEPTH
+      gl_FragColor=vec4(1.);
+    #else
     float green=smoothstep(0.,.375,pigment.b);
     float age=max(0.,(pigment.b-.375)*1.6)-.51;
     float sun=sunVisibility(P+uSun*(.117*green),n);
@@ -289,6 +305,7 @@ const treeFragment=/* glsl */ `
     vec3 wood=vec3(.185,.118,.086)*pigment.r*(1.-.19*uWet);
     wood*=skyLight(n)*.675+uSunlight*sun*max(dot(n,uSun),0.)+local;
     gl_FragColor=vec4(atmos(mix(wood,color,green),P),smoothstep(.18,.79,opacity));
+    #endif
   }`
 
 type Source={leaf:BufferGeometry;bark:BufferGeometry}
@@ -299,13 +316,17 @@ export class Canopy {
   private readonly kinds=new InstancedBufferAttribute(new Float32Array(32768),1).setUsage(DynamicDrawUsage)
   private readonly batch:InstancedMesh
   private readonly bakeScene=new Scene()
+  private readonly forest=new Scene()
+  private readonly sunCamera=new OrthographicCamera(-720,720,460,-460,1,2000)
+  private readonly sunlight:WebGLRenderTarget
   private readonly atlas:WebGLRenderTarget
   private readonly camera=new OrthographicCamera()
   readonly transition={value:vec(68,87,372)}
   readonly eye={value:vec()}
   private readonly previousColor=new Color()
 
-  constructor(readonly rig:LightRig,private readonly renderer:WebGLRenderer,sources:Source[],leaves:Texture,bark:Texture) {
+  constructor(readonly rig:LightRig,private readonly renderer:WebGLRenderer,sources:Source[],leaves:Texture,bark:Texture,
+              trees:{matrix:Matrix4;kind:number}[]) {
     const compact=renderer.capabilities.maxTextureSize<4096||matchMedia('(pointer:coarse)').matches
     // All 7 × 66 views fit in 3168 × 4032, or 1584 × 2016 on compact
     // WebGL2 hardware. Orthographic depth spans at most 26 m, so 16 bits
@@ -330,13 +351,35 @@ export class Canopy {
         this.bakeScene.add(m)
       }
     })
-    this.bake()
     const settings={
       uniforms:{...rig.uniforms,uLodWindow:this.transition,uLodEye:this.eye,
         uPigment:{value:this.atlas.textures[0]},uShape:{value:this.atlas.textures[1]}},
       vertexShader:treeVertex,fragmentShader:common+treeFragment,side:DoubleSide,
       alphaToCoverage:true,
     } as const
+    // One stationary light-space view of every tree. Sample the same three
+    // atlas views and reconstructed branch depth as the visible impostors.
+    // Rebuild only on context restore, never when crossing a road cell.
+    const w=compact?2048:3072,h=compact?1280:1920
+    const depth=new DepthTexture(w,h,UnsignedShortType)
+    depth.compareFunction=LessEqualCompare
+    depth.minFilter=depth.magFilter=LinearFilter
+    this.sunlight=new WebGLRenderTarget(w,h,{format:RedFormat,depthTexture:depth})
+    const light=this.sunCamera,center=vec(270,-80,-420)
+    light.position.copy(center).addScaledVector(vec(.59,.44,-.79).normalize(),1000)
+    light.lookAt(center)
+    light.updateMatrixWorld()
+    rig.uniforms.uForestDepth.value=depth
+    rig.uniforms.uForestMatrix.value.set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1)
+      .multiply(light.projectionMatrix).multiply(light.matrixWorldInverse)
+    const stamps=new InstancedMesh(new PlaneGeometry(1,1,1,8),new ShaderMaterial({
+      ...settings,defines:{COMPACT:compact,FOREST_DEPTH:1},
+    }),trees.length)
+    stamps.geometry.setAttribute('treeKind',new InstancedBufferAttribute(Float32Array.from(trees,t=>t.kind),1))
+    trees.forEach((t,i)=>stamps.setMatrixAt(i,t.matrix))
+    stamps.frustumCulled=false
+    this.forest.add(stamps)
+    this.bake()
     const shader=new ShaderMaterial({...settings,defines:{COMPACT:compact}})
     this.geometry.setAttribute('treeKind',this.kinds)
     this.card.setAttribute('treeKind',this.kinds)
@@ -364,6 +407,8 @@ export class Canopy {
     r.setClearColor(0,0)
     r.setRenderTarget(this.atlas)
     r.render(this.bakeScene,this.camera)
+    r.setRenderTarget(this.sunlight)
+    r.render(this.forest,this.sunCamera)
     r.setRenderTarget(last)
     r.setClearColor(this.previousColor,alpha)
   }

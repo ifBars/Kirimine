@@ -133,7 +133,7 @@ function part(parent: Object3D, name: string) {
  */
 class Sleeve {
   private readonly rings: Object3D[]
-  private readonly glove: Object3D
+  readonly glove: Object3D
   private readonly shoulder: Vector3
   private readonly wrist = new Vector3()
   private readonly elbow = new Vector3()
@@ -280,7 +280,7 @@ export class Driver {
     this.pose(0, false, 0)
   }
 
-  pose(steerRadians:number,interior:boolean,dt=1/60,drive?:Vehicle,preview=0,brake=0) {
+  pose(steerRadians:number,interior:boolean,dt=1/60,drive?:Vehicle,preview=0,brake=0,compact=false) {
     this.helmet.visible = this.suit.visible = !interior
     // Eye line goes through the exit, even when catching a slide on
     // opposite lock. Shoulder belts arrest the forward dip under braking.
@@ -290,6 +290,11 @@ export class Driver {
     const pitch=-.025-.034*speed*brake-.41*(drive?.pitch??0)
     const roll=.048*steerRadians+.42*(drive?.roll??0)
     this.helmet.rotation.set(pitch,-Math.max(-.44,Math.min(.44,gaze)),roll,'YXZ')
+    // Fingers and the deforming sleeves sit below the window line from
+    // behind. Always restore them for the driving seat and inspection.
+    this.sleeves.visible=!compact
+    for(const arm of this.arms)arm.glove.visible=!compact
+    if(compact)return
     const angle = steerRadians * wheelRatio
     if (dt <= 0) {
       this.travel = angle

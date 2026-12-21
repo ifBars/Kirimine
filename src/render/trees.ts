@@ -143,6 +143,7 @@ export class Sprays extends Batch {
 const spruce=[[0x466235,0x455f40,0x5a7048],[0x3d5737,0x557145,0x45623b]]
 const maple=[[0x738936,0x859c3c,0x96a442,0xb29638],[0x668039,0x7e9236,0x789034,0x91a744],[0x9c822b,0xc69232,0x74842a,0x969334]]
 const scarlet=[0xc94112,0xd5531e,0xe88019,0xbd4518]
+const spring=[0x75a442,0x4f893e,0x94b657,0x447f54,0x9fb840]
 
 class TreeShape {
   bark=new Batch()
@@ -482,7 +483,7 @@ export class Woodland {
     }
     rig.scene.add(this.shadows)
     // Bake exactly the stand that meets the impostor at the far boundary.
-    this.canopy=new Canopy(rig,renderer,this.groups.map(([,mid])=>({leaf:mid.leaf.geometry,bark:mid.bark.geometry})),atlas,t.cedar)
+    this.canopy=new Canopy(rig,renderer,this.groups.map(([,mid])=>({leaf:mid.leaf.geometry,bark:mid.bark.geometry})),atlas,t.cedar,this.trees)
     for(const m of [bark,foliage]){
       m.defines.TREE_LOD=1
       m.uniforms.uLodWindow=this.canopy.transition
@@ -533,6 +534,8 @@ export class Woodland {
     // Move the LOD bands continuously even when the list of available
     // trees has not changed. The two-metre guard band covers reuse.
     this.canopy.eye.value.copy(eye)
+    this.rig.uniforms.uShadowEye.value.copy(eye)
+    this.rig.uniforms.uShadowReach.value=compact?30:44
     if(eye.distanceToSquared(this.last)<3.6&&level===this.level&&compact===this.compact&&cast===this.cast)return
     this.cast=cast
     this.compact=compact
@@ -557,6 +560,9 @@ export class Woodland {
       if(ds>305*305)this.distant.push(t)
       else if(ds>stampFrom*stampFrom)this.canopy.stamp(t.matrix,t.col,t.kind)
       if(ds<45*45)this.reflected[t.kind].add(t)
+      // A crown beyond the mesh transition can still shade the near road.
+      // Keep a sunward margin for the ten metres between atlas refreshes.
+      if(cast&&ds>=(medium+2)**2&&ds<(compact?60:79)**2)this.casters[t.kind][1].add(t)
       if(ds>=(medium+2)**2)continue
       const bands=(ds<(near+6)**2?1:0)|(ds>(near-6)**2?2:0)|(fine&&ds<(fine+2)**2?4:0)
       if(cast){
@@ -667,7 +673,7 @@ export class Planting {
       const depth=5.14+row*4.35+rng()*1.63
       const {x,y,z}=pointAt(ground.course.sample(ground.course.length+42+depth),d,portal(d,depth)-.48)
       const k=row===0||rng()<.23?3+Math.floor(4*rng()):Math.floor(3*rng())
-      const pal=k<3?spruce[k%2]:row<2&&col%2===0?scarlet:maple[k%3]
+      const pal=k<3?spruce[k%2]:ground.course.id==='aoba'?spring:row<2&&col%2===0?scarlet:maple[k%3]
       const tint=new Color(pal[Math.floor(rng()*pal.length)]).multiplyScalar(.796+rng()*.192)
       axis.setFromAxisAngle(vertical,rng()*6.283)
       const size=.729+rng()*.423
@@ -686,7 +692,7 @@ export class Planting {
       }
       if(ground.nearSite(x,z,.68)||ground.range(x,z)<6.31)return
       const y=ground.height(x,z)-.123
-      const species=kind<3?spruce[kind%2]:fall>.5?scarlet:maple[kind%3]
+      const species=kind<3?spruce[kind%2]:track.id==='aoba'?spring:fall>.5?scarlet:maple[kind%3]
       const col=new Color(species[Math.floor(r()*species.length)]).multiplyScalar(.64+.46*r())
       const s=scale*(.87+r()*.27)
       const stretch=s*(.87+r()*.28)
@@ -710,9 +716,10 @@ export class Planting {
         const p=track.sample(s)
         const d=6.9+band*4.35+(r()-.31)*(band===0?2.8:6)
         const pos=pointAt(p,d*side)
-        const forest=forestSection(s)
+        const forest=track.id==='aoba'?.15:forestSection(s)
         const open=clearing(s)
         if(open>.42&&side*p.cos>.31&&r()<open*.984)continue
+        if(track.id==='aoba'&&side*p.cos>.32&&band<7&&r()<.79)continue
         if(s<39&&s>-18&&side===1)continue
         if(band===0&&r()>.75+forest*.22)continue
         const kind=r()<.36+.53*forest?Math.floor(r()*3):3+Math.floor(r()*4)

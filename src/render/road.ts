@@ -160,7 +160,9 @@ const asphalt=/* glsl */ `
     float ao=.9-.39*smoothstep(3.35,4.5,d);
     ao*=1.-gallery*(.47+.31*smoothstep(-4.5,3.,x));
     vec2 oc=shadow(carSpace(vP),vec2(dot(uSun,uSide),dot(uSun,uDir))/uSun.y);
-    oc.x=bodyVisibility(vP,normal);
+    // Retain the analytic silhouette and wheel contacts on phones without
+    // having to render the separate vehicle shadow atlas.
+    if(uCastShadows)oc.x=bodyVisibility(vP,normal);
     vec3 rv=normalize(cross(rivalDir,vec3(0.,1.,0.)));
     vec3 dv=vP-rivalPos;
     vec2 secondary=shadow(vec3(dot(rv,dv),0.,dot(rivalDir,dv)),vec2(dot(uSun,rv),dot(uSun,rivalDir))/uSun.y);
@@ -290,6 +292,28 @@ const slab=/* glsl */ `
     vec3 result=c*(skyLight(N)*.77+localLights(vP,N,0.))+uSunlight*sun*(c*max(0.,dot(N,uSun))+gloss);
     gl_FragColor=vec4(atmos(result,vP),1.);
   }`
+// Reuse the surveyed vertices, normals and UVs. The first and last rings
+// contain every gutter vertex so adjacent chunks can switch independently.
+// Keep the edge at one-metre spacing, even on the tightest switchback.
+export function distantPavement(rows:number){
+  const all=Array.from({length:15},(_,i)=>i)
+  const middle=[0,2,4,7,10,12,14]
+  const indices:number[]=[]
+  let prev=all
+  for(let row=1;row<rows;row++){
+    const next=row===rows-1?all:middle
+    const offset=(row-1)*all.length
+    let i=0,j=0
+    while(i<prev.length-1||j<next.length-1){
+      const a=offset+prev[i],b=offset+all.length+next[j]
+      if((prev[i+1]??Infinity)<=(next[j+1]??Infinity))indices.push(a,offset+prev[++i],b)
+      else indices.push(a,offset+all.length+next[++j],b)
+    }
+    prev=next
+  }
+  return indices
+}
+
 export class Road {
   readonly uniform
   readonly pavement:ShaderMaterial
@@ -321,7 +345,7 @@ export class Road {
       for(let s=start;s<=end;s+=1) {
         const p=course.sample(s)
         const [x,center,w,h,kind,age]=workRow(works,s)
-        c.setRGB(forestSection(s),p.curvature,onStrips(course,s)?1:0)
+        c.setRGB(course.id==='aoba'?.12:forestSection(s),p.curvature,onStrips(course,s)?1:0)
         for(let i=0;i<profiles.length;i++){
           const d=profiles[i],off=Math.abs(d)
           const lift=off>4.36?0:off>4.116?-.044:off>4.09?-.039:0
@@ -368,9 +392,15 @@ export class Road {
       const surface=road.add(light.scene,pavement)
       surface.geometry.setAttribute('site',new Float32BufferAttribute(repairs,4))
       surface.geometry.setAttribute('operation',new Float32BufferAttribute(operations,2))
-      ground.register(surface,true)
+      ground.register(surface,true,distantPavement(end-start+1))
+      // Both shoulder strips use the same material. Keep their independent
+      // normals but submit the fill together with the verge.
+      const base=verge.length
+      verge.positions.push(...backfill.positions)
+      verge.colors.push(...backfill.colors)
+      verge.uv.push(...backfill.uv)
+      for(const i of backfill.indices)verge.indices.push(base+i)
       ground.register(verge.add(light.scene,side),true)
-      if(backfill.length)ground.register(backfill.add(light.scene,side),true)
       ground.register(wall.add(light.scene,stone,1),true)
       ground.register(kerb.add(light.scene,cement,1),true)
     }

@@ -42,6 +42,7 @@ function stone(key:number,detail=4){
     colors.push(c.r,c.g,c.b)
   }
   g.setAttribute('color',new Float32BufferAttribute(colors,3))
+  g.computeBoundingSphere()
   g.computeVertexNormals()
   // Partial smoothing keeps fractures sharp without a flat polygonal silhouette.
   const normal=g.getAttribute('normal')
@@ -73,10 +74,10 @@ export class Understory {
   private patches:{p:Vector3;plants:Mesh;floor:Mesh}[]=[]
   private stones:InstancedMesh[]=[]
   private facets:BufferGeometry[][]=[]
-  private readonly grid:MapGrid<{p:Vector3;matrix:Matrix4;kind:number}>
+  private readonly grid:MapGrid<{p:Vector3;matrix:Matrix4;kind:number;reach:number}>
   private current=vec(-9999,-9999,-9999)
   constructor(rig:LightRig,ground:Ground,t:Surfaces,atlas:Texture,clearance:Clearance){
-    const boulders:{p:Vector3;matrix:Matrix4;kind:number}[]=[]
+    const boulders:{p:Vector3;matrix:Matrix4;kind:number;reach:number}[]=[]
     const branches=leavesMaterial(rig,atlas)
     const rock=rig.world(stoneGL,{rock:t.rock,gravel:t.verge,crag:t.crag})
     for(let i=0;i<5;i++){
@@ -89,6 +90,14 @@ export class Understory {
       // All views use the same instances, weathering and sculpting seed.
       // Lower-resolution reflections only need the boulder's silhouette.
       this.facets.push([m.geometry,stone(i,1)])
+    }
+    for(const [,coarse] of this.facets){
+      const mesh=new InstancedMesh(coarse,rock,290)
+      mesh.frustumCulled=false
+      mesh.layers.enable(1)
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+      rig.scene.add(mesh)
+      this.stones.push(mesh)
     }
     const course=ground.course,rand=random(49012)
     const green=[0x6c8139,0x5c763b,0x5c742c,0x738844,0x829438,0x788242,0x536e34,0x7c903a]
@@ -212,11 +221,10 @@ export class Understory {
             const mat=new Matrix4().compose(center,q,vec(extent,dim*(.64+.94*rand()),extent*.82))
             const model=seed++%5
             const shape=this.stones[model].geometry
-            if(!shape.boundingSphere)shape.computeBoundingSphere()
             const sphere=shape.boundingSphere!.clone().applyMatrix4(mat)
             const {x,y,z}=sphere.center
             if(!clearance.collides(x,y,z,sphere.radius+.04,sphere.radius)){
-              boulders.push({p:center,matrix:mat,kind:model})
+              boulders.push({p:center,matrix:mat,kind:model,reach:Math.max(14,sphere.radius*37)})
             }
           }
         }
@@ -228,7 +236,7 @@ export class Understory {
     this.grid=new MapGrid(boulders,b=>b.p)
   }
   auxiliary(enabled:boolean){
-    for(let i=0;i<this.stones.length;i++)this.stones[i].geometry=this.facets[i][enabled||!this.cover?1:0]
+    for(let i=0;i<this.facets.length;i++)this.stones[i].geometry=this.facets[i][enabled?1:0]
   }
   private cover=true
   private low=false
@@ -244,10 +252,20 @@ export class Understory {
     }
     for(const mesh of this.stones)mesh.count=0
     for(const b of this.grid.nearby(eye,low?80:114)){
-      if(b.p.distanceToSquared(eye)>(low?6300:12900))continue
-      const mesh=this.stones[b.kind]
+      const distance=b.p.distanceToSquared(eye)
+      if(distance>(low?6300:12900))continue
+      // Only simplify the small silhouettes. A large crag can still fill
+      // much of the image at the far end of the same grid cell.
+      const detailed=cover&&distance<b.reach*b.reach*(low?1:4)
+      const mesh=this.stones[b.kind+(detailed?0:this.facets.length)]
       if(mesh.count<mesh.instanceMatrix.count)mesh.setMatrixAt(mesh.count++,b.matrix)
     }
-    for(const mesh of this.stones)mesh.instanceMatrix.needsUpdate=true
+    for(const mesh of this.stones){
+      mesh.visible=mesh.count>0
+      if(!mesh.visible)continue
+      mesh.instanceMatrix.clearUpdateRanges()
+      mesh.instanceMatrix.addUpdateRange(0,mesh.count*16)
+      mesh.instanceMatrix.needsUpdate=true
+    }
   }
 }

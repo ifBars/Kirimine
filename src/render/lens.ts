@@ -31,6 +31,24 @@ const downSample=/* glsl */ `
     gl_FragColor=vec4(min(v,vec3(15.))*mix(1.,smoothstep(.47,1.95,peak),first),1.);
   }
 `
+// Integrate the horizontal spread of compact HDR sources at quarter size.
+// Subtract broad illumination so an overcast sky can't wash out the road.
+const anamorphic=/* glsl */ `
+  varying vec2 tex;
+  uniform sampler2D bloom1,bloom3;
+  void main(){
+    float stepX=1./float(textureSize(bloom1,0).x);
+    vec3 streak=vec3(0.);
+    for(int i=-16;i<=16;i++){
+      float f=float(i)/17.;
+      vec2 uv=tex+vec2(float(i)*stepX,0.);
+      vec3 source=max(texture2D(bloom1,uv).rgb-texture2D(bloom3,uv).rgb-vec3(.72),0.);
+      float weight=1.-abs(f);
+      streak+=source*weight*weight;
+    }
+    gl_FragColor=vec4(streak*vec3(.063,.084,.107),1.);
+  }
+`
 const reconstruction=/* glsl */ `
   varying vec2 tex;
   uniform mat4 invVP;
@@ -110,7 +128,7 @@ const finish=/* glsl */ `
   ${develop}
   uniform sampler2D previousPlate;
   uniform float still,keep;
-  uniform sampler2D screenImage, bloom0, bloom1, bloom2, bloom3, fog;
+  uniform sampler2D screenImage, bloom0, bloom1, bloom2, bloom3, fog, streaks;
   uniform bool useBloom;
   uniform mat4 previousVP;
   uniform vec2 pixel;
@@ -231,7 +249,12 @@ const finish=/* glsl */ `
       scene+=sum/max(.001,total);
     }
     if(useBloom){
-      vec3 glow=blur(bloom0)*.042+blur(bloom1)*.046+blur(bloom2)*.055+blur(bloom3)*.071;
+      vec3 fine=blur(bloom0);
+      vec3 glow=fine*.042+blur(bloom1)*.046+blur(bloom2)*.055+blur(bloom3)*.071;
+      if(quality>1.5){
+        vec3 halation=max(fine-scene,0.)*vec3(.028,.009,.003);
+        glow+=halation+texture2D(streaks,tex).rgb*(quality>2.5?.091:.062);
+      }
       scene+=glow*(1.+uNight*.63);
     }
     scene=throughWindscreen(scene,z);
@@ -239,6 +262,10 @@ const finish=/* glsl */ `
     if(useBloom)scene+=strayLight(v,iris.y);
     float vig=dot(v*vec2(1.02,.95),v*vec2(1.02,.95));
     scene*=exposure*exp2(iris.x-.5)*(1.-.83*vig);
+    if(quality>1.5){
+      float key=smoothstep(.025,.67,dot(scene,vec3(.2126,.7152,.0722)));
+      scene*=mix(vec3(.923,.996,1.092),vec3(1.034,1.002,.965),key);
+    }
     if(still>.5){
       if(keep>0.)scene=mix(scene,textureLod(previousPlate,tex,0.).rgb,keep);
       gl_FragColor=vec4(scene,1.);
@@ -249,6 +276,8 @@ export class Lens {
   readonly main:WebGLRenderTarget
   readonly bloom:WebGLRenderTarget[]=[]
   readonly fog:WebGLRenderTarget
+  private readonly streaks:WebGLRenderTarget
+  private readonly flare:ShaderMaterial
   private readonly scene=new Scene()
   private readonly cam=new OrthographicCamera(-1,1,1,-1,0,2)
   private readonly quad=new Mesh(new PlaneGeometry(2,2),new ShaderMaterial())
@@ -277,6 +306,7 @@ export class Lens {
   private index=0
   private samples=0
   private temporal=false
+  private sharpen=.06
   private readonly vp=new Matrix4()
   private readonly prev=new Matrix4()
   private first=true
@@ -291,6 +321,7 @@ export class Lens {
     this.history=[0,1].map(()=>new WebGLRenderTarget(1,1,{type,depthBuffer:false}))
     for(let i=0;i<4;i++)this.bloom.push(new WebGLRenderTarget(1,1,{type,depthBuffer:false}))
     this.fog=new WebGLRenderTarget(1,1,{type,depthBuffer:false})
+    this.streaks=new WebGLRenderTarget(1,1,{type,depthBuffer:false})
     const span=course.sample((galleryLo+galleryHi)/2)
     const uniforms={
       galleryAir:{value:new Vector4(span.x,span.z,span.sin,-span.cos)},
@@ -303,6 +334,7 @@ export class Lens {
       dt:{value:0},resetReading:{value:1},
       zBuffer:{value:depthTexture},screenImage:{value:this.main.texture},lowCloud:{value:field},
       fog:{value:this.fog.texture},
+      streaks:{value:this.streaks.texture},
       bloom0:{value:this.bloom[0].texture},bloom1:{value:this.bloom[1].texture},
       bloom2:{value:this.bloom[2].texture},bloom3:{value:this.bloom[3].texture},
       invVP:{value:new Matrix4()},previousVP:{value:this.prev},pixel:{value:new Vector2()},
@@ -316,6 +348,8 @@ export class Lens {
         previousColor:{value:this.history[0].texture},initialized:{value:0},retain:{value:0},
         carHistory:{value:new Matrix4()},jitterDelta:{value:new Vector2()}},depthTest:false,depthWrite:false})
     this.volume=new ShaderMaterial({uniforms,vertexShader:fullScreen,fragmentShader:shafts,depthTest:false,depthWrite:false})
+    this.flare=new ShaderMaterial({uniforms:{bloom1:uniforms.bloom1,bloom3:uniforms.bloom3},
+      vertexShader:fullScreen,fragmentShader:anamorphic,depthTest:false,depthWrite:false})
     this.meterLight=new ShaderMaterial({uniforms,vertexShader:fullScreen,fragmentShader:reconstruction+lightMeter,depthTest:false,depthWrite:false})
     this.composite=new ShaderMaterial({uniforms,vertexShader:fullScreen,fragmentShader:finish,depthTest:false,depthWrite:false})
     this.print=new ShaderMaterial({uniforms:{plate:{value:null},uClock:uniforms.uClock},
@@ -327,6 +361,9 @@ export class Lens {
   }
   resize(w:number,h:number,profile:Graphics) {
     this.quality=qualityLevels.indexOf(profile.light)
+    this.light.uniforms.uWirePixel.value=profile.aa==='off'||(this.quality===0&&profile.aa==='taa')?1/h:0
+    const undersampled=1-Math.min(1,w/Math.max(1,window.innerWidth*1.75))
+    this.sharpen=this.quality===0?.06+.36*undersampled:.06
     this.temporal=temporal(profile.aa)
     this.renderer.setSize(w,h,false)
     const samples=multisample(profile.aa)?Math.min(4,this.renderer.capabilities.maxSamples):0
@@ -336,6 +373,8 @@ export class Lens {
     this.composite.uniforms.useBloom.value=profile.bloom
     this.bloom.forEach((b,i)=>b.setSize(profile.bloom?Math.max(1,w>>(i+1)):1,profile.bloom?Math.max(1,h>>(i+1)):1))
     const divider=this.quality<2?3:2
+    const streaks=profile.bloom&&this.quality>=2
+    this.streaks.setSize(streaks?this.bloom[1].width:1,streaks?this.bloom[1].height:1)
     this.fog.setSize(Math.max(1,Math.ceil(w/divider)),Math.max(1,Math.ceil(h/divider)))
     this.composite.uniforms.pixel.value.set(1/w,1/h)
     this.composite.uniforms.aoSamples.value=opticalSamples[profile.ambient]
@@ -394,7 +433,7 @@ export class Lens {
     u.eye.value=cam.position
     u.invVP.value.copy(this.vp).invert()
     u.speedBlur.value=this.first||this.still?0:blurAmount
-    u.sharpen.value=this.still?.21:this.temporal?.415:.06
+    u.sharpen.value=this.still?.21:this.temporal?(this.quality===0?.54:.415):this.sharpen
     u.still.value=this.still?1:0
     u.quality.value=this.quality
     u.exposure.value=this.exposure*(this.light.night?1.4:.92)
@@ -408,7 +447,7 @@ export class Lens {
       h.carHistory.value.copy(this.lastBody).multiply(this.bodyNow.clone().invert())
       this.lastBody.copy(this.bodyNow)
       h.initialized.value=this.first?0:1
-      h.retain.value=Math.min(.913,this.samples/(1+this.samples))
+      h.retain.value=Math.min(this.quality===0?.8:.913,this.samples/(1+this.samples))
       const dest=this.history[this.index%2]
       h.previousColor.value=this.history[(this.index+1)%2].texture
       this.pass(this.temporalResolve,dest)
@@ -431,6 +470,7 @@ export class Lens {
       this.down.uniforms.first.value=i?0:1
       this.pass(this.down,this.bloom[i])
     }
+    if(u.useBloom.value&&this.quality>=2)this.pass(this.flare,this.streaks)
     if(this.still){
       // Accumulate the fully lit, untonemapped exposure. Even narrow objects
       // occlude light at the correct depth, including the atmospheric pass.

@@ -10,7 +10,7 @@ import {Planting} from '../src/render/trees'
 import {portalHeight} from '../src/render/portal'
 import {survey,conductors,lineSpan} from '../src/render/roadside/survey'
 
-const course=new Course(),ground=new Ground(course)
+const course=new Course(process.argv.includes('--aoba')?'aoba':'kirimine'),ground=new Ground(course)
 const clearance=new Clearance(course),forest=new Planting(ground,clearance,portalHeight)
 const {poles}=survey(course,excluded)
 const bins=new Map<number,number[]>()

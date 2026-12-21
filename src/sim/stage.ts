@@ -1,6 +1,6 @@
 import { Rival, type RivalSkill } from './rival'
 import { Run, RUN_RULES } from './run'
-import { createVehicle, setVehicleTune, stepVehicle } from './vehicle'
+import { createVehicle, readVehicleTelemetry, setVehicleTune, stepVehicle } from './vehicle'
 import {isStockTune,stockTune,validateTune,type Tune} from './tuning'
 import { clamp,type Course } from './course'
 import { practiceTurn,observePractice,type Practice } from './practice'
@@ -12,6 +12,7 @@ export type Phase = 'menu' | 'grid' | 'countdown' | 'drive' | 'finish'
 export const events: EventType[] = ['attack', 'drift', 'club', 'pro','practice']
 export const eventName = { attack:'Time attack', drift:'Drift run', club:'Club duel', pro:'Pro duel',practice:'Hairpin practice' }
 export const recordKey = 'kirimine:38:descent:v1'
+const courseKey=(track:Course)=>track.id==='aoba'?'aoba:valley:descent:v1':recordKey
 export const isDuel = (event: EventType):event is RivalSkill => event === 'club' || event === 'pro'
 
 /** One fixed-rate simulation. The human and the pace car share a race clock,
@@ -31,6 +32,9 @@ export class Stage {
   other: Vehicle | null = null
   otherBrake = 0
   otherTime = 0
+  online=false
+  remoteGas=0
+  get otherThrottle(){return this.online?this.remoteGas:this.other?readVehicleTelemetry(this.other).throttle:0}
   countdown = 0
   // Replay duration is actual driving time. The race clock also counts
   // recovery penalties, during which the rival keeps moving.
@@ -45,7 +49,7 @@ export class Stage {
   maxChain = 0
   maxLinks = 0
   collisions = 0
-  constructor(readonly track: Course, run = new Run(track.length, recordKey)) {
+  constructor(readonly track: Course, run = new Run(track.length, courseKey(track))) {
     this.descent = this.run = run
     // Give the final physics step a metre of runoff. The timing beam is
     // upstream of the hard stop, so a replay keeps the crossing velocity
@@ -70,9 +74,9 @@ export class Stage {
     if(event==='practice'){
       const turn=this.practice=practiceTurn(this.track,turnIndex)
       this.car=createVehicle(turn.grid,turn.lane)
-      this.run=new Run(turn.length,recordKey+':practice:'+turn.number+suffix)
+      this.run=new Run(turn.length,courseKey(this.track)+':practice:'+turn.number+suffix)
     }else if(this.modified){
-      this.run=this.modifiedDescent??=new Run(this.track.length,recordKey+suffix)
+      this.run=this.modifiedDescent??=new Run(this.track.length,courseKey(this.track)+suffix)
       this.run.reset()
     }
     setVehicleTune(this.car,this.tune)
@@ -82,7 +86,21 @@ export class Stage {
     }
   }
 
+  startOnline(guest:boolean,delay:number){
+    this.menu()
+    this.online=true
+    this.event='attack'
+    this.run=new Run(this.track.length,'friendly',{getItem:()=>null,setItem:()=>{}})
+    this.car=createVehicle(0,guest?1.6:-1.6)
+    this.other=createVehicle(0,guest?-1.6:1.6)
+    this.gridTicks=Math.max(1,Math.round(delay/step))
+    this.countdown=this.gridTicks*step
+    this.phase='countdown'
+  }
+
   menu() {
+    this.online=false
+    this.remoteGas=0
     this.phase = 'menu'
     this.tune=stockTune
     this.practice=null

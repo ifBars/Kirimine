@@ -23,6 +23,7 @@ import {WheelSet} from './wheels'
 import {AeroKit,bodyTravelScale} from './aero'
 import {Popups} from './popup'
 import {CarDepth} from './depth'
+import {CarLod} from './lod'
 import {Suspension} from '../ride'
 import {PanelLighting} from '../probe'
 import {automaticLamps,exposed} from '../weather'
@@ -59,6 +60,7 @@ export class CarView{
   readonly shell:Object3D
   readonly cabin:Object3D
   private readonly steering:Object3D
+  private readonly interiorTrim:Object3D[]=[]
   private readonly tach:Object3D
   private readonly speed:Object3D
   private readonly boost:Object3D
@@ -78,6 +80,7 @@ export class CarView{
   private readonly alloys?:WheelSet
   private readonly aero?:AeroKit
   private readonly depth=new CarDepth()
+  private lod?:CarLod
   private readonly popups?:Popups
   private readonly lampsOn={value:0}
   private lampBrake=0
@@ -106,6 +109,11 @@ export class CarView{
     if(model==='tsuru')this.popups=new Popups(this.shell,isGhost)
     this.cabin=get('Cabin')
     this.steering=get('Steering')
+    // Piping, seams and switchgear are hidden behind the seats and glass
+    // in the chase view. Keep upholstery, dash, windows and driver visible.
+    this.interiorTrim.push(this.steering)
+    for(const part of this.cabin.children)
+      if(/^Cabin_(Welt|Shutline|Steel|Rubber)$/.test(part.name))this.interiorTrim.push(part)
     this.tach=get('Tach')
     this.speed=get('Speed')
     this.boost=get('Boost')
@@ -164,6 +172,12 @@ export class CarView{
         })
       }
     }
+    if(!isGhost){
+      this.lod=new CarLod(this.root)
+      // Touch devices default to the compact Mobile view: simplify while loading,
+      // not during the first seconds of a run.
+      if(matchMedia('(pointer:coarse)').matches)this.lod.prepare()
+    }
     // Establish the near opaque silhouette first. In the cockpit much of
     // the hillside is behind the dash, roof, pillars and the driver's arms.
     // Let depth testing reject those pixels before the expensive world pass.
@@ -211,7 +225,7 @@ export class CarView{
       target.sample(i+base,w.hub.matrixWorld.elements,w.omega,seconds)
     }
   }
-  pose(track:Course,car:Pose,dt:number,drive?:Vehicle,brake=0,interior=false,unit:SpeedUnit='km/h',power?:VehicleTelemetry,spray=0) {
+  pose(track:Course,car:Pose,dt:number,drive?:Vehicle,brake=0,interior=false,unit:SpeedUnit='km/h',power?:VehicleTelemetry,spray=0,compact=false) {
     const p=track.sample(car.s)
     const at=pointAt(p,car.lateral)
     this.root.position.set(at.x,at.y+.005,at.z)
@@ -261,9 +275,11 @@ export class CarView{
     lit('Instruments',night?1.42:.54)
     const glazing=this.mats.get('Glass')
     if(glazing)glazing.visible=!interior
+    for(const part of this.interiorTrim)part.visible=!compact||interior
+    this.lod?.use(compact&&!interior)
     this.steering.rotation.z=-car.steer*9.7
     const preview=drive&&!interior?track.sample(car.s+4+clamp(drive.forward,0,34)*.41).heading-p.heading:0
-    this.driver?.pose(car.steer,interior,dt,drive,preview,brake)
+    this.driver?.pose(car.steer,interior,dt,drive,preview,brake,compact&&!interior)
     this.tach.rotation.z=2.32-4.64*clamp((drive?.rpm??900)/8500)
     this.speed.rotation.z=2.32-4.64*clamp(drive?indicatedSpeed(drive,unit)/dialMax(unit):0)
     this.boost.rotation.z=2.32-4.64*(telemetry?.boost??0)
