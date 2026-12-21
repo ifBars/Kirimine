@@ -1,7 +1,7 @@
 import {
-  Camera, Color, DepthTexture, DirectionalLight, DoubleSide, EquirectangularReflectionMapping,
+  Camera, Color, DataTexture, DepthTexture, DirectionalLight, DoubleSide, EquirectangularReflectionMapping,
   HemisphereLight, LessEqualCompare, LinearFilter, Matrix4, MeshStandardMaterial, Object3D,
-  OrthographicCamera, RepeatWrapping, Scene, ShaderChunk, ShaderMaterial, SRGBColorSpace,
+  OrthographicCamera, RedFormat, RepeatWrapping, Scene, ShaderChunk, ShaderMaterial, SRGBColorSpace,
   Texture, TextureLoader, UnsignedIntType, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
@@ -162,6 +162,9 @@ const atmosphere=/* glsl */ `
   }
 `
 export const common = /* glsl */ `
+  #ifndef COMPACT_SURFACE
+  #define COMPACT_SURFACE 0
+  #endif
   varying vec3 vP, vN, vC;
   varying vec2 vUv;
   uniform vec3 uSky, uSunlight, uHaze, uCar, uDir, uSide;
@@ -194,6 +197,9 @@ export const common = /* glsl */ `
   // Intersect the eye ray with a linear height field. Preserve the base
   // derivatives across steps, then interpolate the last two intersections.
   vec2 parallaxUV(sampler2D detail,vec2 uv,vec3 view,float amplitude,float dist){
+    #if COMPACT_SURFACE
+    return uv;
+    #endif
     vec2 gx=dFdx(uv),gy=dFdy(uv);
     if(uRelief==0||dist>26.||view.z<.03)return uv;
     float reach=float(uRelief)*5.7+3.;
@@ -216,6 +222,9 @@ export const common = /* glsl */ `
   // One ray in the local tangent plane intersects the blended height.
   // Marching the three faces separately tears the texture at rock edges.
   vec3 stoneUV(sampler2D detail,vec3 p,vec3 n,vec3 w,vec3 view,float scale){
+    #if COMPACT_SURFACE
+    return p;
+    #endif
     vec3 dx=dFdx(p),dy=dFdy(p);
     float d=length(view),range=3.6+float(uRelief)*4.;
     if(uRelief==0||d>range||scale<.0001)return p;
@@ -241,15 +250,30 @@ export const common = /* glsl */ `
   }
   vec3 stoneDiffuse(vec3 p,vec3 base,vec3 w,sampler2D albedo){
     vec3 dx=dFdx(base),dy=dFdy(base);
+    #if COMPACT_SURFACE
+    vec3 c=vec3(0.);
+    if(w.x>.005)c+=w.x*textureGrad(albedo,p.zy,dx.zy,dy.zy).rgb;
+    if(w.y>.005)c+=w.y*textureGrad(albedo,p.xz,dx.xz,dy.xz).rgb;
+    if(w.z>.005)c+=w.z*textureGrad(albedo,p.xy,dx.xy,dy.xy).rgb;
+    return c;
+    #else
     return w.x*textureGrad(albedo,p.zy,dx.zy,dy.zy).rgb
           +w.y*textureGrad(albedo,p.xz,dx.xz,dy.xz).rgb
           +w.z*textureGrad(albedo,p.xy,dx.xy,dy.xy).rgb;
+    #endif
   }
   vec3 stoneNormal(vec3 n,vec3 p,vec3 base,vec3 w,sampler2D relief,float amount){
     vec3 dx=dFdx(base),dy=dFdy(base);
+    #if COMPACT_SURFACE
+    vec2 x=vec2(0.),y=vec2(0.),z=vec2(0.);
+    if(w.x>.005)x=textureGrad(relief,p.zy,dx.zy,dy.zy).rg*2.-1.;
+    if(w.y>.005)y=textureGrad(relief,p.xz,dx.xz,dy.xz).rg*2.-1.;
+    if(w.z>.005)z=textureGrad(relief,p.xy,dx.xy,dy.xy).rg*2.-1.;
+    #else
     vec2 x=textureGrad(relief,p.zy,dx.zy,dy.zy).rg*2.-1.;
     vec2 y=textureGrad(relief,p.xz,dx.xz,dy.xz).rg*2.-1.;
     vec2 z=textureGrad(relief,p.xy,dx.xy,dy.xy).rg*2.-1.;
+    #endif
     vec3 slope=w.x*vec3(0.,x.y,x.x)+w.y*vec3(y.x,0.,y.y)+w.z*vec3(z.x,z.y,0.);
     return normalize(n+(slope-n*dot(slope,n))*amount);
   }
@@ -259,6 +283,16 @@ export const common = /* glsl */ `
     return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),f.x),
         mix(hash21(i+vec2(0.,1.)),hash21(i+1.),f.x),f.y);
   }
+  #if COMPACT_SURFACE
+  uniform sampler2D uSurfaceNoise;
+  float surfaceNoise(vec2 p){
+    vec2 f=fract(p);
+    vec2 uv=(floor(p)+f*f*(3.-2.*f)+.5)/vec2(textureSize(uSurfaceNoise,0));
+    return textureLod(uSurfaceNoise,uv,0.).r;
+  }
+  #else
+  #define surfaceNoise noise2
+  #endif
   ${atmosphere}
   // Elliptical twin reflector beams with an asymmetric high-beam cutoff.
   vec3 carSpace(vec3 p){
@@ -322,6 +356,27 @@ const depthVertex = /* glsl */ `
 // Store the blocker distance alongside the hardware depth comparisons. A
 // cleared texel contains zero, which decodes to the far plane.
 const encodeBlocker=`float d=(1.-gl_FragCoord.z)*255.;gl_FragColor=vec4(floor(d)/255.,fract(d),0.,1.);`
+
+// Bake hash21 at integer lattice points. Linear filtering with the same
+// smooth coordinates replaces four hashes per noise octave. Keep the long
+// axis along the road so the large stains span the entire descent.
+function surfaceNoise(width:number,height:number,maxX:number,maxY:number){
+  const data=new Uint8Array(width*height)
+  // Match highp rounding through the hash, before quantizing to R8.
+  const f=Math.fround,fract=(x:number)=>f(x-Math.floor(x))
+  const product=(a:number,b:number)=>f(a*f(b+f(33.33)))
+  for(let j=0;j<height;j++)for(let i=0;i<width;i++){
+    const x=i<maxX?i:i-width,y=j<maxY?j:j-height
+    const a=fract(f(x*f(.1031))),b=fract(f(y*f(.103))),c=fract(f(x*f(.0973)))
+    const d=f(f(product(a,b)+product(b,c))+product(c,a))
+    data[j*width+i]=Math.round(255*fract(f(f(f(a+d)+f(b+d))*f(c+d))))
+  }
+  const map=new DataTexture(data,width,height,RedFormat)
+  map.wrapS=map.wrapT=RepeatWrapping
+  map.minFilter=map.magFilter=LinearFilter
+  map.needsUpdate=true
+  return map
+}
 
 export class LightRig {
   readonly probe!:RoadProbe
@@ -539,6 +594,31 @@ export class LightRig {
     scene.overrideMaterial=null
     renderer.setRenderTarget(previous)
     renderer.autoClear=auto
+  }
+  private compactSurfaces=false
+  private surfaces:ShaderMaterial[]=[]
+  private noise={value:null as Texture|null}
+  private wallNoise={value:null as Texture|null}
+  setCompactSurfaces(enabled:boolean){
+    if(enabled===this.compactSurfaces)return false
+    this.compactSurfaces=enabled
+    if(enabled){
+      // Asphalt uses (lateral, station), masonry uses (station, height).
+      this.noise.value??=surfaceNoise(128,2048,64,1984)
+      this.wallNoise.value??=surfaceNoise(4096,128,3000,64)
+    }
+    for(const material of this.surfaces){
+      material.defines.COMPACT_SURFACE=+enabled
+      material.needsUpdate=true
+    }
+    return true
+  }
+  surface(fragment:string,maps:Record<string,Texture>={},vertex=worldVertex,wall=false){
+    const material=this.world(fragment,maps,vertex)
+    material.defines.COMPACT_SURFACE=+this.compactSurfaces
+    material.uniforms.uSurfaceNoise=wall?this.wallNoise:this.noise
+    this.surfaces.push(material)
+    return material
   }
   world(fragment:string,maps:Record<string,Texture>={},vertex=worldVertex){
     const textures=Object.fromEntries(Object.entries(maps).map(([key,value])=>[key,{value}]))
